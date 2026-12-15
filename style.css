@@ -1,0 +1,7 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #dfe6ee; }
+#app canvas { display: block; }
+#hud {
+  position: fixed; top: 8px; left: 8px; padding: 6px 10px;
+  font: 12px/1.5 monospace; color: #fff; background: rgba(0, 0, 0, 0.55);
+  white-space: pre; pointer-events: none; user-select: none;
+}

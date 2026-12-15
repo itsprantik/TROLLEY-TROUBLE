@@ -1,0 +1,41 @@
+export interface InputState {
+  throttle: number;
+  brake: number;
+  /** -1 left … +1 right */
+  steer: number;
+  handbrake: boolean;
+}
+
+const GAME_KEYS = new Set([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyR',
+]);
+
+export class Input {
+  private readonly keys = new Set<string>();
+  /** Called once per R key press. */
+  onReset: () => void = () => {};
+
+  constructor() {
+    window.addEventListener('keydown', (e) => {
+      if (!GAME_KEYS.has(e.code)) return;
+      e.preventDefault();
+      if (e.code === 'KeyR' && !e.repeat) this.onReset();
+      this.keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  private any(...codes: string[]): number {
+    return codes.some((c) => this.keys.has(c)) ? 1 : 0;
+  }
+
+  get state(): InputState {
+    return {
+      throttle: this.any('KeyW', 'ArrowUp'),
+      brake: this.any('KeyS', 'ArrowDown'),
+      steer: this.any('KeyD', 'ArrowRight') - this.any('KeyA', 'ArrowLeft'),
+      handbrake: this.keys.has('Space'),
+    };
+  }
+}
