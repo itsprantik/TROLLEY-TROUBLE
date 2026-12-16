@@ -1,4 +1,5 @@
 import '../../style.css';
 import { Game } from './core/Game';
 
-Game.create(document.getElementById('app')!).then((g) => g.start());
+const app = document.getElementById('app');
+if (app) Game.create(app).then((g) => g.start());

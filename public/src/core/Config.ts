@@ -5,7 +5,7 @@ export const PHYS = { gravity: -20 } as const;
 
 /** Arcade cart tuning. Units: metres, seconds. */
 export const CART = {
-  half: [0.45, 0.5, 0.7] as [number, number, number], // collider half extents
+  half: [0.45, 0.5, 0.72] as [number, number, number], // collider half extents
   spawn: [0, 0.55, 0] as [number, number, number],
   maxSpeed: 16,
   maxReverse: 5,
@@ -21,4 +21,25 @@ export const CART = {
   steerPeakSpeed: 8, // above this, steering tapers off
   steerSmooth: 7, // steer input approach rate (1/s)
   driftSteerBoost: 1.4,
+  tipLateral: 5.5, // sideways velocity change (m/s) in one step that tips the cart
+  tipDuration: 1.4,
+  tipRoll: 1.45,
+  wetGrip: 0.3, // grip multiplier on wet floor
+} as const;
+
+/** Scoring / combo tuning. */
+export const SCORE = {
+  comboWindow: 3, // seconds between pickups that keep the chain alive
+  chainPerLevel: 4, // pickups per multiplier step
+  maxMult: 5,
+  hitImpact: 4, // velocity change (m/s) that counts as a crash
+  hitPenalty: 20,
+  tipPenalty: 50,
+  conditionLoss: 2.5, // per m/s above hitImpact
+  cleanInterval: 5, // seconds of clean driving per bonus
+  cleanBonus: 25,
+  perMetre: 1,
+  perSecondLeft: 10,
+  perConditionPoint: 5,
+  pickupRadius: 1.1,
 } as const;

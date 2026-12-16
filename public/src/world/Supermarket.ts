@@ -1,0 +1,270 @@
+import type RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
+import { CART } from '../core/Config';
+import type { PhysicsWorld } from '../physics/PhysicsWorld';
+import type { Kit, Prop } from './Kit';
+import type { Level } from './Level';
+
+/** Layout constants (metres). Route runs from z = 0 toward -Z. */
+export const STORE = { halfW: 14, startZ: 8, endZ: -100, finishZ: -95, wallH: 3.2 } as const;
+
+const WET = [
+  { x: 0, z: -30, hw: 3, hd: 2.5 },
+  { x: -6, z: -68, hw: 3.5, hd: 3 },
+  { x: 6, z: -76, hw: 3.5, hd: 3 },
+  { x: 0, z: -84, hw: 4, hd: 2 },
+];
+
+const P = 'SM_Prop_';
+const AISLE = [1, 2, 3, 4].map((i) => `${P}Market_Aisle_Preset_0${i}`);
+const ENDCAP = [1, 2, 3, 4].map((i) => `${P}Market_Aisle_End_Preset_0${i}`);
+const BOX = [1, 2, 3, 4].map((i) => `${P}Cardboard_Box_0${i}`);
+const BOLLARD = `${P}Bollard_01`;
+
+function rng(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface Placed {
+  prop: Prop;
+  mats: THREE.Matrix4[];
+}
+
+/** Supermarket level built from the kit: instanced static props + a few dynamic boxes. */
+export class Supermarket implements Level {
+  private readonly rand = rng(1337);
+  private readonly placed = new Map<string, Placed>();
+  private readonly dynamic: { body: RAPIER.RigidBody; meshes: THREE.Object3D }[] = [];
+  private readonly mats = new Map<number, THREE.MeshStandardMaterial>();
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly physics: PhysicsWorld,
+    private readonly kit: Kit,
+  ) {
+    this.shell();
+    this.startArea();
+    this.mainAisles();
+    this.narrowPassage();
+    this.finalSection();
+    this.checkout();
+    this.flush();
+    this.physics.step(); // builds the query structures so spawn checks see the colliders
+  }
+
+  gripAt(x: number, z: number): number {
+    return WET.some((w) => Math.abs(x - w.x) < w.hw && Math.abs(z - w.z) < w.hd) ? CART.wetGrip : 1;
+  }
+
+  sync(): void {
+    for (const { body, meshes } of this.dynamic) {
+      const t = body.translation();
+      const q = body.rotation();
+      meshes.position.set(t.x, t.y - meshes.userData.halfY, t.z);
+      meshes.quaternion.set(q.x, q.y, q.z, q.w);
+    }
+  }
+
+  // ---- layout ------------------------------------------------------------
+
+  private shell(): void {
+    const { halfW: W, startZ, endZ, wallH: H } = STORE;
+    const len = startZ - endZ, cz = (startZ + endZ) / 2;
+    this.physics.addBox([0, -0.5, cz], [W + 1, 0.5, len / 2 + 1]);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W * 2, len), this.floorMat(W * 2, len));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, cz);
+    floor.receiveShadow = true;
+    this.scene.add(floor);
+
+    this.block(-W - 0.5, cz, 1, len + 2, H, 0xe9eef5);
+    this.block(W + 0.5, cz, 1, len + 2, H, 0xe9eef5);
+    this.block(0, startZ + 0.5, W * 2, 1, H, 0xe9eef5);
+    this.block(0, endZ - 0.5, W * 2, 1, H, 0xe9eef5);
+
+    for (const w of WET) {
+      const p = new THREE.Mesh(
+        new THREE.PlaneGeometry(w.hw * 2, w.hd * 2),
+        new THREE.MeshStandardMaterial({ color: 0x4aa3ff, transparent: true, opacity: 0.45 }),
+      );
+      p.rotation.x = -Math.PI / 2;
+      p.position.set(w.x, 0.02, w.z);
+      p.receiveShadow = true;
+      this.scene.add(p);
+    }
+
+    // Finish line stripe
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(W * 2, 1.2), this.checkerMat());
+    f.rotation.x = -Math.PI / 2;
+    f.position.set(0, 0.03, STORE.finishZ);
+    this.scene.add(f);
+  }
+
+  private startArea(): void {
+    for (const s of [-1, 1]) {
+      this.place(`${P}Market_Produce_Stand_01`, s * 11.5, 3, s > 0 ? Math.PI / 2 : -Math.PI / 2);
+      this.place(`${P}Market_Food_Display_03`, s * 11.5, -3, s > 0 ? Math.PI / 2 : -Math.PI / 2);
+    }
+    this.cluster(-6, 2, 3);
+  }
+
+  /** Four shelf rows with cross-aisle gaps. */
+  private mainAisles(): void {
+    for (const x of [-9.5, -3.5, 3.5, 9.5]) {
+      for (const z0 of [-10, -23, -36]) this.shelfRun(x, z0, 4, x < 0 ? 0 : Math.PI);
+    }
+    // Island displays in the cross aisles
+    for (const z of [-20.5, -33.5]) {
+      this.place(`${P}Market_Food_Display_02`, -6.5, z, 0);
+      this.place(`${P}Market_Food_Display_02`, 6.5, z, 0);
+    }
+    for (const z of [-17, -29, -41]) this.cluster(this.rand() < 0.5 ? -6.5 : 6.5, z, 2 + Math.floor(this.rand() * 3));
+    this.cluster(0, -26, 3);
+    this.cluster(0, -42, 3);
+  }
+
+  /** Solid partitions leave a 4 m corridor; shelves stagger to make it slalom. */
+  private narrowPassage(): void {
+    const z0 = -48, z1 = -63;
+    for (const s of [-1, 1]) this.block(s * (2.8 + 5.6), (z0 + z1) / 2, 11.2, z0 - z1, STORE.wallH, 0xdde4ee);
+    this.shelfRun(-2.4, -48, 3, 0);
+    this.shelfRun(2.4, -55.5, 3, Math.PI);
+    this.cluster(0, -52, 2);
+    this.cluster(0, -60, 2);
+  }
+
+  /** Open hall: bollard slalom, box clusters, wet patches, fridges on the walls. */
+  private finalSection(): void {
+    for (let i = 0; i < 6; i++) {
+      this.place(BOLLARD, i % 2 ? 2.5 : -2.5, -66 - i * 3.2, 0);
+      this.place(BOLLARD, i % 2 ? 7.5 : -7.5, -67.6 - i * 3.2, 0);
+    }
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 5; i++) {
+        this.place(`${P}Market_Drinks_Fridge_0${(i % 2) + 1}`, s * 13.1, -66 - i * 4.5, s > 0 ? -Math.PI / 2 : Math.PI / 2);
+      }
+    }
+    this.place(`${P}Market_Deli_Fridge_02`, -10, -74, Math.PI / 2);
+    this.place(`${P}Market_Deli_Fridge_02`, 10, -80, Math.PI / 2);
+    for (const [x, z, n] of [[-9, -70, 5], [9, -72, 5], [0, -78, 6], [-8, -85, 5], [8, -86, 5]] as const) this.cluster(x, z, n);
+  }
+
+  /** Counters with four lanes; the finish line is just past them. */
+  private checkout(): void {
+    for (const x of [-7.9, 0, 7.9]) {
+      this.place(`${P}Market_Checkout_Large_01`, x, -91, Math.PI / 2);
+      this.place(`${P}Market_Checkout_Large_CashRegister_01`, x + 1, -91, Math.PI / 2, { y: 0.95, collide: false });
+    }
+  }
+
+  // ---- helpers -----------------------------------------------------------
+
+  /** A row of n shelves running along -Z from z0, with end caps. Yaw 0 faces +X (shelf goods), PI faces -X. */
+  private shelfRun(x: number, z0: number, n: number, yaw: number): void {
+    const len = this.kit.get(AISLE[0]).size.z;
+    for (let i = 0; i < n; i++) this.place(AISLE[Math.floor(this.rand() * AISLE.length)], x, z0 - len / 2 - i * len, yaw);
+    const cap = ENDCAP[Math.floor(this.rand() * ENDCAP.length)];
+    this.place(cap, x, z0 + 0.3, 0);
+    this.place(cap, x, z0 - n * len - 0.3, Math.PI);
+  }
+
+  /** Loose boxes (dynamic) scattered around a point. */
+  private cluster(cx: number, cz: number, n: number): void {
+    for (let i = 0; i < n; i++) {
+      const name = BOX[Math.floor(this.rand() * BOX.length)];
+      this.place(name, cx + (this.rand() - 0.5) * 3, cz + (this.rand() - 0.5) * 3, this.rand() * Math.PI, { dynamic: true });
+    }
+  }
+
+  private place(name: string, x: number, z: number, yaw: number, o: { y?: number; collide?: boolean; dynamic?: boolean } = {}): void {
+    const prop = this.kit.get(name);
+    const y = o.y ?? 0;
+    const half = prop.size.clone().multiplyScalar(0.5);
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
+      new THREE.Vector3(1, 1, 1),
+    );
+
+    if (o.dynamic) {
+      const body = this.physics.addBox([x, y + half.y + 0.01, z], [half.x, half.y, half.z], true, 0.25, yaw);
+      const g = new THREE.Group();
+      for (const part of prop.parts) {
+        const mesh = new THREE.Mesh(part.geometry, part.material);
+        mesh.applyMatrix4(part.matrix);
+        mesh.castShadow = mesh.receiveShadow = true;
+        g.add(mesh);
+      }
+      g.userData.halfY = half.y;
+      this.scene.add(g);
+      this.dynamic.push({ body, meshes: g });
+      return;
+    }
+
+    if (o.collide !== false) this.physics.addBox([x, y + half.y, z], [half.x, half.y, half.z], false, 1, yaw);
+    let p = this.placed.get(name);
+    if (!p) this.placed.set(name, (p = { prop, mats: [] }));
+    p.mats.push(m);
+  }
+
+  /** Build one InstancedMesh per prop part. */
+  private flush(): void {
+    for (const { prop, mats } of this.placed.values()) {
+      for (const part of prop.parts) {
+        const im = new THREE.InstancedMesh(part.geometry, part.material, mats.length);
+        mats.forEach((m, i) => im.setMatrixAt(i, m.clone().multiply(part.matrix)));
+        im.castShadow = im.receiveShadow = true;
+        this.scene.add(im);
+      }
+    }
+  }
+
+  private block(x: number, z: number, w: number, d: number, h: number, color: number): void {
+    this.physics.addBox([x, h / 2, z], [w / 2, h / 2, d / 2]);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.mat(color));
+    m.position.set(x, h / 2, z);
+    m.castShadow = m.receiveShadow = true;
+    this.scene.add(m);
+  }
+
+  private mat(color: number): THREE.MeshStandardMaterial {
+    let m = this.mats.get(color);
+    if (!m) this.mats.set(color, (m = new THREE.MeshStandardMaterial({ color, roughness: 0.9 })));
+    return m;
+  }
+
+  private canvasTex(draw: (c: CanvasRenderingContext2D) => void, size = 128): THREE.CanvasTexture {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = size;
+    const c = cv.getContext('2d');
+    if (c) draw(c);
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    return t;
+  }
+
+  private floorMat(w: number, l: number): THREE.MeshStandardMaterial {
+    const t = this.canvasTex((c) => {
+      c.fillStyle = '#e7edf4'; c.fillRect(0, 0, 128, 128);
+      c.fillStyle = '#d3dce8'; c.fillRect(0, 0, 64, 64); c.fillRect(64, 64, 64, 64);
+    });
+    t.repeat.set(w / 2, l / 2); // 1 m tiles
+    t.anisotropy = 4;
+    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 });
+  }
+
+  private checkerMat(): THREE.MeshStandardMaterial {
+    const t = this.canvasTex((c) => {
+      c.fillStyle = '#fff'; c.fillRect(0, 0, 128, 128);
+      c.fillStyle = '#111'; c.fillRect(0, 0, 64, 64); c.fillRect(64, 64, 64, 64);
+    });
+    t.repeat.set(STORE.halfW * 2 / 1.2, 1);
+    return new THREE.MeshStandardMaterial({ map: t });
+  }
+}

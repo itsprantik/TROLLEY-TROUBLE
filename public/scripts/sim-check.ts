@@ -2,22 +2,28 @@
 import { Cart } from '../src/cart/Cart';
 import { STEP } from '../src/core/Config';
 import type { InputState } from '../src/core/Input';
+import { Collectibles } from '../src/gameplay/Collectibles';
+import { Scoring } from '../src/gameplay/Scoring';
+import * as THREE from 'three';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld';
 
 const idle: InputState = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
-async function scenario(name: string, input: InputState, seconds: number, wall = false) {
+let tipSeen = 0;
+async function scenario(name: string, input: InputState, seconds: number, wall = false, grip = 1, kick = false) {
   const p = await PhysicsWorld.create();
   p.addBox([0, -0.5, 0], [100, 0.5, 100]);
   if (wall) p.addBox([0, 1.5, -30], [20, 1.5, 0.5]);
-  const cart = new Cart(p);
+  const cart = new Cart(p, null as never);
   for (let i = 0; i < seconds / STEP; i++) {
-    cart.preStep(input, STEP);
+    if (kick && i === 60) cart.body.applyImpulse({ x: 40, y: 0, z: 0 }, true);
+    cart.preStep(input, STEP, grip);
+    if (kick && i >= 60 && i < 90) tipSeen = Math.max(tipSeen, Math.abs(cart.state.tipRoll));
     p.step();
     cart.postStep();
   }
   const t = cart.body.translation();
-  return { name, x: t.x, y: t.y, z: t.z, speed: cart.state.speed, vf: cart.state.vf };
+  return { name, x: t.x, y: t.y, z: t.z, speed: cart.state.speed, vf: cart.state.vf, vr: cart.state.vr, tipRoll: cart.state.tipRoll };
 }
 
 let failed = false;
@@ -40,5 +46,32 @@ check('reverses (+Z)', rev.z > 1 && rev.vf < 0, rev);
 
 const wall = await scenario('wall', { ...idle, throttle: 1 }, 6, true);
 check('stopped by wall, no tunnelling', wall.z > -29.5 && wall.speed < 1 && wall.y > 0.3 && wall.y < 1, wall);
+
+const wet = await scenario('wet', { ...idle, throttle: 1, steer: 1 }, 2, false, 0.3);
+check('wet floor slides more sideways', Math.abs(wet.vr) > Math.abs(right.vr) * 1.5, { wetVr: wet.vr, dryVr: right.vr });
+
+tipSeen = 0;
+const kick = await scenario('kick', idle, 4, false, 1, true);
+check('side hit tips cart, then it recovers', tipSeen > 1 && Math.abs(kick.tipRoll) < 0.01, { tipSeen, end: kick.tipRoll });
+
+// Scoring: chain -> multiplier, crash resets chain and costs condition
+const sc = new Scoring();
+for (let i = 0; i < 8; i++) sc.pickup(10);
+check('combo multiplier steps up (x3 after 8)', sc.mult === 3 && sc.score === 140, { mult: sc.mult, score: sc.score });
+sc.hit(10);
+check('crash resets chain, lowers condition, adds penalty', sc.chain === 0 && sc.condition < 100 && sc.breakdown().penalties > 0, { cond: sc.condition });
+sc.chain = 3; sc.update(10, 0);
+check('combo expires after the window', sc.chain === 0, { chain: sc.chain });
+
+// Collectibles: placed items are collectable once, blocked spots are skipped
+const cp = await PhysicsWorld.create();
+cp.addBox([0, -0.5, 0], [100, 0.5, 100]);
+cp.addBox([0, 1, -30], [3, 1, 1]); // solid block on the centre line
+cp.step();
+const col = new Collectibles(new THREE.Scene(), cp);
+const first = col.collect(0, -4);
+const again = col.collect(0, -4);
+check('items exist and pickup works once', col.total > 50 && first.length > 0 && again.length === 0, { total: col.total, first: first.length });
+check('no item inside the static block', !col.collect(0, -30).length, {});
 
 if (failed) throw new Error('sim-check failed');

@@ -21,9 +21,11 @@ export class PhysicsWorld {
   }
 
   /** Static (fixed) or dynamic cuboid. `half` = half extents. */
-  addBox(pos: V3, half: V3, dynamic = false, density = 0.3): RAPIER.RigidBody {
+  addBox(pos: V3, half: V3, dynamic = false, density = 0.3, yaw = 0): RAPIER.RigidBody {
     const desc = dynamic ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.fixed();
-    const body = this.world.createRigidBody(desc.setTranslation(...pos));
+    const body = this.world.createRigidBody(
+      desc.setTranslation(...pos).setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }),
+    );
     this.world.createCollider(
       RAPIER.ColliderDesc.cuboid(...half).setDensity(density).setFriction(0.6).setRestitution(0.05),
       body,

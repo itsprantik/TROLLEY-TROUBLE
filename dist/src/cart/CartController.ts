@@ -10,9 +10,15 @@ export interface DriveState {
   speed: number;
   /** smoothed steer -1..1 */
   steer: number;
+  drifting: boolean;
+  /** 0 = upright; otherwise signed tip roll in radians (+ = tipped to the right) */
+  tipRoll: number;
+  /** velocity change absorbed this step (m/s), for shake / sound */
+  impact: number;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+const IDLE: InputState = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
 /**
  * Arcade force model on a yaw-only dynamic body.
@@ -21,44 +27,77 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), h
  */
 export class CartController {
   private steer = 0;
+  private lastVx = 0;
+  private lastVz = 0;
+  private tipTime = 0;
+  private tipSide = 1;
 
-  update(body: RAPIER.RigidBody, input: InputState, dt: number): DriveState {
+  /** gripMul: surface grip (1 = dry floor). */
+  update(body: RAPIER.RigidBody, input: InputState, dt: number, gripMul = 1): DriveState {
     const q = body.rotation();
     const yaw = 2 * Math.atan2(q.y, q.w);
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
 
     const v = body.linvel();
+
+    // Impact = velocity change we did not command (walls, props)
+    const dx = v.x - this.lastVx, dz = v.z - this.lastVz;
+    const impact = Math.hypot(dx, dz);
+    if (this.tipTime <= 0 && Math.abs(dx * rx + dz * rz) > C.tipLateral) {
+      this.tipTime = C.tipDuration;
+      this.tipSide = dx * rx + dz * rz < 0 ? 1 : -1; // pushed left -> falls right
+    }
+    const tipped = this.tipTime > 0;
+    if (tipped) this.tipTime -= dt;
+    const inp = tipped ? IDLE : input;
+
     let vf = v.x * fx + v.z * fz;
     let vr = v.x * rx + v.z * rz;
 
     // Longitudinal
-    if (input.throttle > 0 && vf < C.maxSpeed) vf = Math.min(vf + C.accel * dt, C.maxSpeed);
-    if (input.brake > 0) {
+    if (inp.throttle > 0 && vf < C.maxSpeed) vf = Math.min(vf + C.accel * dt, C.maxSpeed);
+    if (inp.brake > 0) {
       vf = vf > 0.5 ? Math.max(vf - C.brake * dt, 0) : Math.max(vf - C.reverseAccel * dt, -C.maxReverse);
     }
-    if (input.throttle === 0 && input.brake === 0) vf -= vf * C.rollDrag * dt;
+    if (inp.throttle === 0 && inp.brake === 0) vf -= vf * (tipped ? 3 : C.rollDrag) * dt;
 
     // Lateral grip / drift
-    vr *= Math.exp(-(input.handbrake ? C.gripDrift : C.grip) * dt);
-    if (input.handbrake) vf *= Math.exp(-C.driftDrag * dt);
+    const drifting = inp.handbrake && Math.hypot(vf, vr) > 3;
+    vr *= Math.exp(-(inp.handbrake ? C.gripDrift : C.grip) * gripMul * dt);
+    if (inp.handbrake) vf *= Math.exp(-C.driftDrag * dt);
 
     // Steering: smoothed input, speed-dependent authority
-    const d = input.steer - this.steer;
+    const d = inp.steer - this.steer;
     this.steer += clamp(d, -C.steerSmooth * dt, C.steerSmooth * dt);
     const av = Math.abs(vf);
     const ramp = Math.min(av / C.steerRampSpeed, 1);
     const taper = 1 - 0.35 * clamp((av - C.steerPeakSpeed) / (C.maxSpeed - C.steerPeakSpeed), 0, 1);
     const dir = vf >= 0 ? 1 : -1;
-    const yawRate = -this.steer * C.steerRate * ramp * taper * dir * (input.handbrake ? C.driftSteerBoost : 1);
+    const yawRate =
+      -this.steer * C.steerRate * ramp * taper * dir * (inp.handbrake ? C.driftSteerBoost : 1) * (0.4 + 0.6 * gripMul);
 
-    body.setLinvel({ x: fx * vf + rx * vr, y: v.y, z: fz * vf + rz * vr }, true);
+    this.lastVx = fx * vf + rx * vr;
+    this.lastVz = fz * vf + rz * vr;
+    body.setLinvel({ x: this.lastVx, y: v.y, z: this.lastVz }, true);
     body.setAngvel({ x: 0, y: yawRate, z: 0 }, true);
 
-    return { vf, vr, speed: Math.hypot(vf, vr), steer: this.steer };
+    // Tip envelope: quick fall, hold, slow recovery
+    const env = tipped ? Math.min(1, (C.tipDuration - this.tipTime) * 6, this.tipTime * 2.5) : 0;
+    return {
+      vf, vr, speed: Math.hypot(vf, vr), steer: this.steer, drifting,
+      tipRoll: -this.tipSide * C.tipRoll * env, impact,
+    };
+  }
+
+  /** True while the cart is lying on its side. */
+  get tipped(): boolean {
+    return this.tipTime > 0;
   }
 
   reset(): void {
     this.steer = 0;
+    this.lastVx = this.lastVz = 0;
+    this.tipTime = 0;
   }
 }

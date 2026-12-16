@@ -8,8 +8,7 @@ import { CartModel } from './CartModel';
 
 export class Cart {
   readonly body: RAPIER.RigidBody;
-  readonly model = new CartModel();
-  state: DriveState = { vf: 0, vr: 0, speed: 0, steer: 0 };
+  state: DriveState = { vf: 0, vr: 0, speed: 0, steer: 0, drifting: false, tipRoll: 0, impact: 0 };
 
   private readonly controller = new CartController();
   private readonly prevPos = new THREE.Vector3();
@@ -17,7 +16,7 @@ export class Cart {
   private readonly prevQuat = new THREE.Quaternion();
   private readonly curQuat = new THREE.Quaternion();
 
-  constructor(physics: PhysicsWorld) {
+  constructor(physics: PhysicsWorld, readonly model: CartModel) {
     const w = physics.world;
     this.body = w.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
@@ -40,10 +39,10 @@ export class Cart {
   }
 
   /** Call before physics.step(). */
-  preStep(input: InputState, dt: number): void {
+  preStep(input: InputState, dt: number, gripMul = 1): void {
     this.prevPos.copy(this.curPos);
     this.prevQuat.copy(this.curQuat);
-    this.state = this.controller.update(this.body, input, dt);
+    this.state = this.controller.update(this.body, input, dt, gripMul);
   }
 
   /** Call after physics.step(). */
@@ -55,7 +54,11 @@ export class Cart {
     const r = this.model.root;
     r.position.lerpVectors(this.prevPos, this.curPos, alpha);
     r.quaternion.slerpQuaternions(this.prevQuat, this.curQuat, alpha);
-    this.model.animate(dt, this.state.vf, this.state.steer);
+    this.model.animate(dt, this.state);
+  }
+
+  get tipped(): boolean {
+    return this.controller.tipped;
   }
 
   reset(): void {

@@ -7,19 +7,21 @@ export interface InputState {
 }
 
 const GAME_KEYS = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyR',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyR', 'Escape',
 ]);
 
 export class Input {
   private readonly keys = new Set<string>();
   /** Called once per R key press. */
   onReset: () => void = () => {};
+  onPause: () => void = () => {};
 
   constructor() {
     window.addEventListener('keydown', (e) => {
       if (!GAME_KEYS.has(e.code)) return;
       e.preventDefault();
       if (e.code === 'KeyR' && !e.repeat) this.onReset();
+      if (e.code === 'Escape' && !e.repeat) this.onPause();
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));

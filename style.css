@@ -5,3 +5,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #dfe6ee; }
   font: 12px/1.5 monospace; color: #fff; background: rgba(0, 0, 0, 0.55);
   white-space: pre; pointer-events: none; user-select: none;
 }
+#pops { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.pop {
+  position: absolute; left: 0; top: 0; font: bold 18px/1 monospace; color: #fff;
+  text-shadow: 0 2px 0 #0007, 0 0 6px #0006; white-space: nowrap;
+}
+.pop.gold { color: #ffd24a; font-size: 24px; }
