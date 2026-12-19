@@ -3,12 +3,16 @@ import * as THREE from 'three';
 import { CART, ENDLESS } from '../core/Config';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { Kit, Prop } from './Kit';
+import { addRamp, Lift, rampGeom } from './Features';
 import type { Level } from './Level';
+import { buildMall } from './Mall';
 
 /** Layout constants (metres). Route runs from z = 0 toward -Z. */
 export const STORE = { halfW: 14, startZ: 8, endZ: -100, finishZ: -95, wallH: 3.2 } as const;
 
-const WET = [
+export interface Wet { x: number; z: number; hw: number; hd: number; y?: number }
+
+const WET: Wet[] = [
   { x: 0, z: -30, hw: 3, hd: 2.5 },
   { x: -6, z: -68, hw: 3.5, hd: 3 },
   { x: 6, z: -76, hw: 3.5, hd: 3 },
@@ -53,22 +57,40 @@ export class Supermarket implements Level {
     private readonly scene: THREE.Scene,
     private readonly physics: PhysicsWorld,
     private readonly kit: Kit,
+    layout: 'store' | 'mall' = 'store',
   ) {
-    this.shell();
-    this.startArea();
-    this.mainAisles();
-    this.narrowPassage();
-    this.finalSection();
-    this.checkout();
+    if (layout === 'mall') buildMall(this);
+    else {
+      this.shell();
+      this.startArea();
+      this.mainAisles();
+      this.narrowPassage();
+      this.finalSection();
+      this.checkout();
+      WET.forEach((w, i) => this.puddle(w, i));
+    }
     this.flush();
     this.physics.step(); // builds the query structures so spawn checks see the colliders
   }
 
   gripAt(x: number, z: number): number {
-    return WET.some((w) => Math.abs(x - w.x) < w.hw && Math.abs(z - w.z) < w.hd) ? CART.wetGrip : 1;
+    return this.wet.some((w) => ((x - w.x) / w.hw) ** 2 + ((z - w.z) / w.hd) ** 2 < 1) ? CART.wetGrip : 1; // matches the blob shape
+  }
+
+  private readonly water: THREE.MeshStandardMaterial[] = [];
+  private readonly lifts: { lift: Lift; group: THREE.Group }[] = [];
+  /** Puddles; `wetAt` marks the slippery zones. */
+  readonly wet: Wet[] = [];
+
+  /** Fixed-step update (lifts). */
+  update(dt: number): void {
+    for (const { lift } of this.lifts) lift.update(dt);
   }
 
   sync(): void {
+    const t = performance.now() / 1000;
+    for (const { lift, group } of this.lifts) group.position.set(lift.x, lift.y, lift.z);
+    this.water.forEach((m, i) => (m.opacity = 0.66 + 0.06 * Math.sin(t * 2 + i))); // shimmer
     for (const { body, meshes } of [...this.dynamic, ...this.extras]) {
       const t = body.translation();
       const q = body.rotation();
@@ -94,17 +116,6 @@ export class Supermarket implements Level {
     this.block(0, startZ + 0.5, W * 2, 1, H, 0xe9eef5);
     this.block(0, endZ - 0.5, W * 2, 1, H, 0xe9eef5);
 
-    for (const w of WET) {
-      const p = new THREE.Mesh(
-        new THREE.PlaneGeometry(w.hw * 2, w.hd * 2),
-        new THREE.MeshStandardMaterial({ color: 0x4aa3ff, transparent: true, opacity: 0.45 }),
-      );
-      p.rotation.x = -Math.PI / 2;
-      p.position.set(w.x, 0.02, w.z);
-      p.receiveShadow = true;
-      this.scene.add(p);
-    }
-
     // Finish line stripe
     const f = new THREE.Mesh(new THREE.PlaneGeometry(W * 2, 1.2), this.checkerMat());
     f.rotation.x = -Math.PI / 2;
@@ -112,7 +123,38 @@ export class Supermarket implements Level {
     this.scene.add(f);
   }
 
-  private startArea(): void {
+  /** Glossy blob puddle: pale rim, bright body, light streak; the water layer shimmers in sync(). */
+  puddle(w: Wet, i: number): void {
+    this.wet.push(w);
+    const blob = (k: number) => {
+      const sh = new THREE.Shape();
+      const n = 28;
+      for (let j = 0; j <= n; j++) {
+        const a = (j / n) * Math.PI * 2;
+        const r = k * (1 + 0.1 * Math.sin(a * 3 + i * 2) + 0.06 * Math.sin(a * 5 + i));
+        const x = Math.cos(a) * w.hw * r, y = Math.sin(a) * w.hd * r;
+        j ? sh.lineTo(x, y) : sh.moveTo(x, y);
+      }
+      return new THREE.ShapeGeometry(sh);
+    };
+    const layer = (k: number, color: number, opacity: number, y: number, rough: number) => {
+      const m = new THREE.Mesh(
+        blob(k),
+        new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: rough, metalness: 0.2, depthWrite: false }),
+      );
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(w.x, (w.y ?? 0) + y, w.z);
+      m.receiveShadow = true;
+      this.scene.add(m);
+      return m;
+    };
+    layer(1.0, 0xcfe9ff, 0.5, 0.015, 0.4); // wet rim
+    const water = layer(0.9, 0x3d9bff, 0.7, 0.02, 0.05); // glossy body
+    layer(0.45, 0xffffff, 0.35, 0.025, 0.1).scale.set(0.8, 0.5, 1); // highlight
+    this.water.push(water.material as THREE.MeshStandardMaterial);
+  }
+
+  startArea(): void {
     for (const s of [-1, 1]) {
       this.place(`${P}Market_Produce_Stand_01`, s * 11.5, 3, s > 0 ? Math.PI / 2 : -Math.PI / 2);
       this.place(`${P}Market_Food_Display_03`, s * 11.5, -3, s > 0 ? Math.PI / 2 : -Math.PI / 2);
@@ -172,23 +214,23 @@ export class Supermarket implements Level {
   // ---- helpers -----------------------------------------------------------
 
   /** A row of n shelves running along -Z from z0, with end caps. Yaw 0 faces +X (shelf goods), PI faces -X. */
-  private shelfRun(x: number, z0: number, n: number, yaw: number): void {
+  shelfRun(x: number, z0: number, n: number, yaw: number, y = 0): void {
     const len = this.kit.get(AISLE[0]).size.z;
-    for (let i = 0; i < n; i++) this.place(AISLE[Math.floor(this.rand() * AISLE.length)], x, z0 - len / 2 - i * len, yaw);
+    for (let i = 0; i < n; i++) this.place(AISLE[Math.floor(this.rand() * AISLE.length)], x, z0 - len / 2 - i * len, yaw, { y });
     const cap = ENDCAP[Math.floor(this.rand() * ENDCAP.length)];
-    this.place(cap, x, z0 + 0.3, 0);
-    this.place(cap, x, z0 - n * len - 0.3, Math.PI);
+    this.place(cap, x, z0 + 0.3, 0, { y });
+    this.place(cap, x, z0 - n * len - 0.3, Math.PI, { y });
   }
 
   /** Loose boxes (dynamic) scattered around a point. */
-  private cluster(cx: number, cz: number, n: number): void {
+  cluster(cx: number, cz: number, n: number, y = 0): void {
     for (let i = 0; i < n; i++) {
       const name = BOX[Math.floor(this.rand() * BOX.length)];
-      this.place(name, cx + (this.rand() - 0.5) * 3, cz + (this.rand() - 0.5) * 3, this.rand() * Math.PI, { dynamic: true });
+      this.place(name, cx + (this.rand() - 0.5) * 3, cz + (this.rand() - 0.5) * 3, this.rand() * Math.PI, { dynamic: true, y });
     }
   }
 
-  private place(name: string, x: number, z: number, yaw: number, o: { y?: number; collide?: boolean; dynamic?: boolean } = {}): void {
+  place(name: string, x: number, z: number, yaw: number, o: { y?: number; collide?: boolean; dynamic?: boolean } = {}): void {
     const prop = this.kit.get(name);
     const y = o.y ?? 0;
     const half = prop.size.clone().multiplyScalar(0.5);
@@ -258,7 +300,7 @@ export class Supermarket implements Level {
   }
 
   /** Build one InstancedMesh per prop part. */
-  private flush(): void {
+  flush(): void {
     for (const { prop, mats } of this.placed.values()) {
       for (const part of prop.parts) {
         const im = new THREE.InstancedMesh(part.geometry, part.material, mats.length);
@@ -269,7 +311,59 @@ export class Supermarket implements Level {
     }
   }
 
-  private block(x: number, z: number, w: number, d: number, h: number, color: number): void {
+  /** Ground-level floor (collider + tiled plane) with a safety slab under the whole area. */
+  ground(x: number, z: number, w: number, d: number, visibleD = d, visibleZ = z): void {
+    this.physics.addBox([x, -0.5, z], [w / 2, 0.5, d / 2]);
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(w, visibleD), this.floorMat(w, visibleD));
+    f.rotation.x = -Math.PI / 2;
+    f.position.set(x, 0, visibleZ);
+    f.receiveShadow = true;
+    this.scene.add(f);
+  }
+
+  /** Solid raised floor (top at `top`) spanning x/z centre + size; the top uses the tiled floor texture. */
+  slab(x: number, z: number, w: number, d: number, top: number, color = 0xe9eef5): void {
+    this.physics.addBox([x, top / 2, z], [w / 2, top / 2, d / 2]);
+    const side = this.mat(color);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, top, d), [side, side, this.floorMat(w, d), side, side, side]);
+    m.position.set(x, top / 2, z);
+    m.receiveShadow = m.castShadow = true;
+    this.scene.add(m);
+  }
+
+  /** Slope rising toward -Z from (z0, y0) to (z1, y1), spanning x0..x1, with low rails on both sides. */
+  ramp(x0: number, x1: number, z0: number, z1: number, y0: number, y1: number): void {
+    const part = (a: number, b: number, g: ReturnType<typeof rampGeom>, color: number) => {
+      addRamp(this.physics, a, b, g);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(b - a, g.thick * 2, g.length), this.mat(color));
+      m.position.set((a + b) / 2, g.y, g.z);
+      m.rotation.x = g.pitch;
+      m.castShadow = m.receiveShadow = true;
+      this.scene.add(m);
+    };
+    part(x0, x1, rampGeom(z0, z1, y0, y1), 0xf5c542);
+    const rail = rampGeom(z0, z1, y0, y1, 1.3, 0.65, 0);
+    part(x0, x0 + 0.3, rail, 0x3b4a6b);
+    part(x1 - 0.3, x1, rail, 0x3b4a6b);
+  }
+
+  /** Elevator between yLow and yHigh centred at (x, z). */
+  liftAt(x: number, z: number, w: number, d: number, yLow: number, yHigh: number, phase = 0): void {
+    const lift = new Lift(this.physics, x, z, w, d, yLow, yHigh);
+    lift.update(phase); // stagger start
+    const group = new THREE.Group();
+    const plat = new THREE.Mesh(new THREE.BoxGeometry(w, 0.4, d), this.mat(0xffc400));
+    plat.position.y = -0.2;
+    const h = lift.rise + 0.6;
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.2), this.mat(0x2b3550));
+    skirt.position.set(0, -0.4 - h / 2, d / 2 - 0.1);
+    for (const o of [plat, skirt]) o.castShadow = o.receiveShadow = true;
+    group.add(plat, skirt);
+    this.scene.add(group);
+    this.lifts.push({ lift, group });
+  }
+
+  block(x: number, z: number, w: number, d: number, h: number, color: number): void {
     this.physics.addBox([x, h / 2, z], [w / 2, h / 2, d / 2]);
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.mat(color));
     m.position.set(x, h / 2, z);

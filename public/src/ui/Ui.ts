@@ -64,6 +64,7 @@ const HTML = `
     <div class="panel stack">
       <button class="btn" id="b-rush">Checkout Rush</button>
       <button class="btn" id="b-endless">Endless Aisle</button>
+      <button class="btn alt" id="b-level"></button>
       <button class="btn alt" id="b-controls">Controls</button>
       <button class="btn alt" id="b-settings">Settings</button>
       <div class="best">RUSH BEST <b id="m-best">0</b> &nbsp; ENDLESS BEST <b id="m-ebest">0</b><br>ENDLESS FURTHEST <span id="m-edist">0</span> M &nbsp; ITEMS EVER <span id="m-items">0</span></div>
@@ -135,6 +136,10 @@ export class Ui {
       });
     on('b-rush', () => h.onPlay('rush'));
     on('b-endless', () => h.onPlay('endless'));
+    // The level is built once per page load, so switching reloads with / without ?mall.
+    const mall = location.search.includes('mall');
+    $('b-level').textContent = mall ? 'Back to Store' : 'Visit 3-Floor Mall';
+    on('b-level', () => location.assign(location.pathname + (mall ? '' : '?mall')));
     on('b-controls', () => this.show('controls'));
     on('b-settings', () => this.openSettings('menu'));
     on('p-resume', () => h.onResume());

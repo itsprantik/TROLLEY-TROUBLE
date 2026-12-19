@@ -6,6 +6,8 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { CartController, type DriveState } from './CartController';
 import { CartModel } from './CartModel';
 
+const EDGE = 0.1;
+
 export class Cart {
   readonly body: RAPIER.RigidBody;
   state: DriveState = { vf: 0, vr: 0, speed: 0, steer: 0, drifting: false, tipRoll: 0, impact: 0 };
@@ -26,7 +28,8 @@ export class Cart {
         .setCanSleep(false),
     );
     w.createCollider(
-      RAPIER.ColliderDesc.cuboid(...CART.half)
+      // Rounded edges (same outer size) roll over ramps and floor seams instead of snagging on them.
+      RAPIER.ColliderDesc.roundCuboid(CART.half[0] - EDGE, CART.half[1] - EDGE, CART.half[2] - EDGE, EDGE)
         .setDensity(2)
         .setFriction(0)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)

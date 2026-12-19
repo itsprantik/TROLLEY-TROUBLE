@@ -73,7 +73,7 @@ export class Game {
     sc.left = -20; sc.right = 20; sc.top = 20; sc.bottom = -20; sc.near = 1; sc.far = 80;
     this.scene.add(this.sun, this.sun.target);
 
-    this.arena = new Supermarket(this.scene, physics, kit);
+    this.arena = new Supermarket(this.scene, physics, kit, location.search.includes('mall') ? 'mall' : 'store');
     this.collectibles = new Collectibles(this.scene, physics);
     this.cart = new Cart(physics, cartModel);
     this.scene.add(this.cart.model.root);
@@ -236,6 +236,7 @@ export class Game {
 
     const t = this.cart.body.translation();
     this.grip = this.arena.gripAt(t.x, t.z);
+    this.arena.update(dt);
     this.cart.preStep(this.state === 'playing' ? this.input.state : IDLE, dt, this.grip);
     this.physics.step();
     this.cart.postStep();
@@ -349,4 +350,4 @@ export class Game {
       }
     }
   }
-}
+} 
