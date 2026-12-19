@@ -57,6 +57,18 @@ export class Cart {
     this.model.animate(dt, this.state);
   }
 
+  setSpeedBonus(v: number): void {
+    this.controller.speedBonus = v;
+  }
+
+  /** Teleport along Z keeping velocity (Endless lap wrap). */
+  shiftZ(dz: number): void {
+    const t = this.body.translation();
+    this.body.setTranslation({ x: t.x, y: t.y, z: t.z + dz }, true);
+    this.capture();
+    this.prevPos.copy(this.curPos);
+  }
+
   get tipped(): boolean {
     return this.controller.tipped;
   }

@@ -4,4 +4,8 @@ export interface Level {
   gripAt(x: number, z: number): number;
   /** Copy dynamic body transforms to meshes. */
   sync(): void;
+  /** Put loose boxes back and remove extras (new run). */
+  reset(): void;
+  /** Drop extra loose boxes into free spots (Endless difficulty). */
+  spawnBoxes(n: number): void;
 }

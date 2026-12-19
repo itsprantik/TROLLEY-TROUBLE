@@ -43,3 +43,18 @@ export const SCORE = {
   perConditionPoint: 5,
   pickupRadius: 1.1,
 } as const;
+
+/** Checkout Rush run settings. */
+export const RUN = { time: 60, countdown: 3 } as const;
+
+/** Endless Aisle: the store loops; each lap raises the pressure. */
+export const ENDLESS = {
+  wear: 1.0, // condition lost per second on lap 1
+  wearPerLap: 0.4,
+  heal: 0.3, // condition regained per pickup
+  healGold: 6,
+  speedPerLap: 1.2, // extra top speed (m/s) per lap
+  maxSpeedLaps: 6,
+  boxesPerLap: 3, // extra loose boxes dropped into the aisles each lap
+  maxExtraBoxes: 30,
+} as const;

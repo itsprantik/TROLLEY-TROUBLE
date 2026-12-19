@@ -56,6 +56,15 @@ export class Scoring {
     return true;
   }
 
+  /** Passive condition loss (Endless). */
+  wear(amount: number): void {
+    this.condition = Math.max(0, this.condition - amount);
+  }
+
+  repair(amount: number): void {
+    this.condition = Math.min(100, this.condition + amount);
+  }
+
   tipped(): void {
     this.penalties += S.tipPenalty;
     this.score -= S.tipPenalty;

@@ -31,6 +31,8 @@ export class CartController {
   private lastVz = 0;
   private tipTime = 0;
   private tipSide = 1;
+  /** Extra top speed (m/s), raised by Endless laps. */
+  speedBonus = 0;
 
   /** gripMul: surface grip (1 = dry floor). */
   update(body: RAPIER.RigidBody, input: InputState, dt: number, gripMul = 1): DriveState {
@@ -56,7 +58,8 @@ export class CartController {
     let vr = v.x * rx + v.z * rz;
 
     // Longitudinal
-    if (inp.throttle > 0 && vf < C.maxSpeed) vf = Math.min(vf + C.accel * dt, C.maxSpeed);
+    const vmax = C.maxSpeed + this.speedBonus;
+    if (inp.throttle > 0 && vf < vmax) vf = Math.min(vf + C.accel * dt, vmax);
     if (inp.brake > 0) {
       vf = vf > 0.5 ? Math.max(vf - C.brake * dt, 0) : Math.max(vf - C.reverseAccel * dt, -C.maxReverse);
     }
@@ -99,5 +102,6 @@ export class CartController {
     this.steer = 0;
     this.lastVx = this.lastVz = 0;
     this.tipTime = 0;
+    this.speedBonus = 0;
   }
 }

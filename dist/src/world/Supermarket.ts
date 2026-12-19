@@ -1,6 +1,6 @@
-import type RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { CART } from '../core/Config';
+import { CART, ENDLESS } from '../core/Config';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { Kit, Prop } from './Kit';
 import type { Level } from './Level';
@@ -30,6 +30,12 @@ function rng(seed: number): () => number {
   };
 }
 
+interface Loose {
+  body: RAPIER.RigidBody;
+  meshes: THREE.Object3D;
+  home: { x: number; y: number; z: number; yaw: number };
+}
+
 interface Placed {
   prop: Prop;
   mats: THREE.Matrix4[];
@@ -39,7 +45,8 @@ interface Placed {
 export class Supermarket implements Level {
   private readonly rand = rng(1337);
   private readonly placed = new Map<string, Placed>();
-  private readonly dynamic: { body: RAPIER.RigidBody; meshes: THREE.Object3D }[] = [];
+  private readonly dynamic: Loose[] = [];
+  private readonly extras: Loose[] = [];
   private readonly mats = new Map<number, THREE.MeshStandardMaterial>();
 
   constructor(
@@ -62,7 +69,7 @@ export class Supermarket implements Level {
   }
 
   sync(): void {
-    for (const { body, meshes } of this.dynamic) {
+    for (const { body, meshes } of [...this.dynamic, ...this.extras]) {
       const t = body.translation();
       const q = body.rotation();
       meshes.position.set(t.x, t.y - meshes.userData.halfY, t.z);
@@ -192,17 +199,7 @@ export class Supermarket implements Level {
     );
 
     if (o.dynamic) {
-      const body = this.physics.addBox([x, y + half.y + 0.01, z], [half.x, half.y, half.z], true, 0.25, yaw);
-      const g = new THREE.Group();
-      for (const part of prop.parts) {
-        const mesh = new THREE.Mesh(part.geometry, part.material);
-        mesh.applyMatrix4(part.matrix);
-        mesh.castShadow = mesh.receiveShadow = true;
-        g.add(mesh);
-      }
-      g.userData.halfY = half.y;
-      this.scene.add(g);
-      this.dynamic.push({ body, meshes: g });
+      this.dynamic.push(this.makeDynamic(name, x, y, z, yaw));
       return;
     }
 
@@ -210,6 +207,54 @@ export class Supermarket implements Level {
     let p = this.placed.get(name);
     if (!p) this.placed.set(name, (p = { prop, mats: [] }));
     p.mats.push(m);
+  }
+
+  private makeDynamic(name: string, x: number, y: number, z: number, yaw: number): Loose {
+    const prop = this.kit.get(name);
+    const half = prop.size.clone().multiplyScalar(0.5);
+    const body = this.physics.addBox([x, y + half.y + 0.01, z], [half.x, half.y, half.z], true, 0.25, yaw);
+    const g = new THREE.Group();
+    for (const part of prop.parts) {
+      const mesh = new THREE.Mesh(part.geometry, part.material);
+      mesh.applyMatrix4(part.matrix);
+      mesh.castShadow = mesh.receiveShadow = true;
+      g.add(mesh);
+    }
+    g.userData.halfY = half.y;
+    this.scene.add(g);
+    return { body, meshes: g, home: { x, y: y + half.y + 0.01, z, yaw } };
+  }
+
+  reset(): void {
+    for (const e of this.extras) {
+      this.physics.world.removeRigidBody(e.body);
+      this.scene.remove(e.meshes);
+    }
+    this.extras.length = 0;
+    for (const { body, home } of this.dynamic) {
+      body.setTranslation({ x: home.x, y: home.y, z: home.z }, true);
+      body.setRotation({ x: 0, y: Math.sin(home.yaw / 2), z: 0, w: Math.cos(home.yaw / 2) }, true);
+      body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
+  }
+
+  /** Drop up to n loose boxes into free floor spots along the route. */
+  spawnBoxes(n: number): void {
+    for (let made = 0, tries = 0; made < n && tries < n * 10; tries++) {
+      if (this.extras.length >= ENDLESS.maxExtraBoxes) return;
+      const name = BOX[Math.floor(this.rand() * BOX.length)];
+      const half = this.kit.get(name).size.clone().multiplyScalar(0.5);
+      const x = (this.rand() - 0.5) * 24, z = -12 - this.rand() * 76, yaw = this.rand() * Math.PI;
+      const hit = this.physics.world.intersectionWithShape(
+        { x, y: half.y + 0.02, z },
+        { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
+        new RAPIER.Cuboid(half.x + 0.3, half.y, half.z + 0.3),
+      );
+      if (hit) continue;
+      this.extras.push(this.makeDynamic(name, x, 0, z, yaw));
+      made++;
+    }
   }
 
   /** Build one InstancedMesh per prop part. */

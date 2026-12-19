@@ -23,6 +23,16 @@ export class ChaseCamera {
 
   constructor(private readonly camera: THREE.PerspectiveCamera) {}
 
+  /** Jump straight to the target next frame (after a teleport/reset). */
+  snap(): void {
+    this.snapped = false;
+  }
+
+  /** Move with a teleported target so there is no fly-through. */
+  offsetZ(dz: number): void {
+    this.camera.position.z += dz;
+  }
+
   /** amount ~0..1 */
   shake(amount: number): void {
     this.shakeAmp = Math.min(this.shakeAmp + amount, 1);
