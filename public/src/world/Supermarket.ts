@@ -1,16 +1,17 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { CART, ENDLESS } from '../core/Config';
+import { CART } from '../core/Config';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import type { Kit, Prop } from './Kit';
 import { addRamp, Lift, rampGeom } from './Features';
 import type { Level } from './Level';
 import { buildMall } from './Mall';
+import { makePuddle, shimmer, tiledFloor, type PuddleSpec } from './Surfaces';
 
 /** Layout constants (metres). Route runs from z = 0 toward -Z. */
 export const STORE = { halfW: 14, startZ: 8, endZ: -100, finishZ: -95, wallH: 3.2 } as const;
 
-export interface Wet { x: number; z: number; hw: number; hd: number; y?: number }
+export type Wet = PuddleSpec;
 
 const WET: Wet[] = [
   { x: 0, z: -30, hw: 3, hd: 2.5 },
@@ -50,7 +51,6 @@ export class Supermarket implements Level {
   private readonly rand = rng(1337);
   private readonly placed = new Map<string, Placed>();
   private readonly dynamic: Loose[] = [];
-  private readonly extras: Loose[] = [];
   private readonly mats = new Map<number, THREE.MeshStandardMaterial>();
 
   constructor(
@@ -88,10 +88,9 @@ export class Supermarket implements Level {
   }
 
   sync(): void {
-    const t = performance.now() / 1000;
     for (const { lift, group } of this.lifts) group.position.set(lift.x, lift.y, lift.z);
-    this.water.forEach((m, i) => (m.opacity = 0.66 + 0.06 * Math.sin(t * 2 + i))); // shimmer
-    for (const { body, meshes } of [...this.dynamic, ...this.extras]) {
+    shimmer(this.water);
+    for (const { body, meshes } of this.dynamic) {
       const t = body.translation();
       const q = body.rotation();
       meshes.position.set(t.x, t.y - meshes.userData.halfY, t.z);
@@ -123,35 +122,11 @@ export class Supermarket implements Level {
     this.scene.add(f);
   }
 
-  /** Glossy blob puddle: pale rim, bright body, light streak; the water layer shimmers in sync(). */
   puddle(w: Wet, i: number): void {
     this.wet.push(w);
-    const blob = (k: number) => {
-      const sh = new THREE.Shape();
-      const n = 28;
-      for (let j = 0; j <= n; j++) {
-        const a = (j / n) * Math.PI * 2;
-        const r = k * (1 + 0.1 * Math.sin(a * 3 + i * 2) + 0.06 * Math.sin(a * 5 + i));
-        const x = Math.cos(a) * w.hw * r, y = Math.sin(a) * w.hd * r;
-        j ? sh.lineTo(x, y) : sh.moveTo(x, y);
-      }
-      return new THREE.ShapeGeometry(sh);
-    };
-    const layer = (k: number, color: number, opacity: number, y: number, rough: number) => {
-      const m = new THREE.Mesh(
-        blob(k),
-        new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: rough, metalness: 0.2, depthWrite: false }),
-      );
-      m.rotation.x = -Math.PI / 2;
-      m.position.set(w.x, (w.y ?? 0) + y, w.z);
-      m.receiveShadow = true;
-      this.scene.add(m);
-      return m;
-    };
-    layer(1.0, 0xcfe9ff, 0.5, 0.015, 0.4); // wet rim
-    const water = layer(0.9, 0x3d9bff, 0.7, 0.02, 0.05); // glossy body
-    layer(0.45, 0xffffff, 0.35, 0.025, 0.1).scale.set(0.8, 0.5, 1); // highlight
-    this.water.push(water.material as THREE.MeshStandardMaterial);
+    const { group, water } = makePuddle(w, i);
+    this.scene.add(group);
+    this.water.push(water);
   }
 
   startArea(): void {
@@ -268,34 +243,11 @@ export class Supermarket implements Level {
   }
 
   reset(): void {
-    for (const e of this.extras) {
-      this.physics.world.removeRigidBody(e.body);
-      this.scene.remove(e.meshes);
-    }
-    this.extras.length = 0;
     for (const { body, home } of this.dynamic) {
       body.setTranslation({ x: home.x, y: home.y, z: home.z }, true);
       body.setRotation({ x: 0, y: Math.sin(home.yaw / 2), z: 0, w: Math.cos(home.yaw / 2) }, true);
       body.setLinvel({ x: 0, y: 0, z: 0 }, true);
       body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    }
-  }
-
-  /** Drop up to n loose boxes into free floor spots along the route. */
-  spawnBoxes(n: number): void {
-    for (let made = 0, tries = 0; made < n && tries < n * 10; tries++) {
-      if (this.extras.length >= ENDLESS.maxExtraBoxes) return;
-      const name = BOX[Math.floor(this.rand() * BOX.length)];
-      const half = this.kit.get(name).size.clone().multiplyScalar(0.5);
-      const x = (this.rand() - 0.5) * 24, z = -12 - this.rand() * 76, yaw = this.rand() * Math.PI;
-      const hit = this.physics.world.intersectionWithShape(
-        { x, y: half.y + 0.02, z },
-        { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
-        new RAPIER.Cuboid(half.x + 0.3, half.y, half.z + 0.3),
-      );
-      if (hit) continue;
-      this.extras.push(this.makeDynamic(name, x, 0, z, yaw));
-      made++;
     }
   }
 
@@ -389,13 +341,7 @@ export class Supermarket implements Level {
   }
 
   private floorMat(w: number, l: number): THREE.MeshStandardMaterial {
-    const t = this.canvasTex((c) => {
-      c.fillStyle = '#e7edf4'; c.fillRect(0, 0, 128, 128);
-      c.fillStyle = '#d3dce8'; c.fillRect(0, 0, 64, 64); c.fillRect(64, 64, 64, 64);
-    });
-    t.repeat.set(w / 2, l / 2); // 1 m tiles
-    t.anisotropy = 4;
-    return new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 });
+    return tiledFloor(w, l);
   }
 
   private checkerMat(): THREE.MeshStandardMaterial {

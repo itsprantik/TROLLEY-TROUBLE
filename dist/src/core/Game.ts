@@ -12,7 +12,9 @@ import { crazyGames } from '../platform/CrazyGames';
 import { Ui, type Mode } from '../ui/Ui';
 import { Kit } from '../world/Kit';
 import type { Level } from '../world/Level';
+import { EndlessTrack } from '../world/EndlessTrack';
 import { STORE, Supermarket } from '../world/Supermarket';
+import { TRACK } from '../world/TrackGen';
 import { CART, ENDLESS, RUN, SCORE } from './Config';
 import { Input, type InputState } from './Input';
 import { Loop } from './Loop';
@@ -28,12 +30,14 @@ export class Game {
   private readonly camera = new THREE.PerspectiveCamera(60, 1, 0.1, 200);
   private readonly input = new Input();
   private readonly cart: Cart;
-  private readonly arena: Level;
+  private readonly store: Level;
+  private readonly track: Level;
   private readonly chase: ChaseCamera;
   private readonly sun = new THREE.DirectionalLight(0xffffff, 1.7);
   private readonly loop: Loop;
   private readonly scoring = new Scoring();
-  private readonly collectibles: Collectibles;
+  private readonly storeItems: Collectibles;
+  private readonly trackItems: Collectibles;
   private readonly popups = new Popups();
   private readonly save = new SaveSystem();
   private readonly audio = new GameAudio(this.save.data.settings);
@@ -41,7 +45,6 @@ export class Game {
   private readonly debug: HTMLDivElement | null;
 
   private mode: Mode = 'rush';
-  private lap = 0;
   private state: State = 'menu';
   private resumeTo: State = 'playing';
   private timeLeft: number = RUN.time;
@@ -73,8 +76,10 @@ export class Game {
     sc.left = -20; sc.right = 20; sc.top = 20; sc.bottom = -20; sc.near = 1; sc.far = 80;
     this.scene.add(this.sun, this.sun.target);
 
-    this.arena = new Supermarket(this.scene, physics, kit);
-    this.collectibles = new Collectibles(this.scene, physics);
+    this.store = new Supermarket(this.scene, physics, kit, location.search.includes('mall') ? 'mall' : 'store');
+    this.storeItems = new Collectibles(this.scene, physics);
+    this.trackItems = new Collectibles(this.scene, physics, true);
+    this.track = new EndlessTrack(this.scene, physics, kit, this.trackItems);
     this.cart = new Cart(physics, cartModel);
     this.scene.add(this.cart.model.root);
     this.chase = new ChaseCamera(this.camera);
@@ -138,12 +143,12 @@ export class Game {
   // ---- flow --------------------------------------------------------------
 
   private resetRun(): void {
-    this.cart.reset();
+    this.cart.reset(this.mode === 'endless' ? TRACK.x : undefined);
+    this.cart.setSpeedBonus(0);
     this.chase.snap();
-    this.collectibles.reset();
-    this.arena.reset();
+    this.items.reset();
+    this.level.reset();
     this.scoring.reset();
-    this.lap = 0;
     this.timeLeft = RUN.time;
     this.hitCd = 0;
     this.wasTipped = false;
@@ -156,6 +161,15 @@ export class Game {
     this.ui.countdown(null);
     this.ui.menuStats(this.save.data);
     this.ui.show('menu');
+  }
+
+  /** The level and pickups of the current mode. */
+  private get level(): Level {
+    return this.mode === 'endless' ? this.track : this.store;
+  }
+
+  private get items(): Collectibles {
+    return this.mode === 'endless' ? this.trackItems : this.storeItems;
   }
 
   private startRun(mode: Mode): void {
@@ -209,8 +223,8 @@ export class Game {
     this.ui.hudVisible(false);
     this.ui.results({
       title: endless ? 'Wrecked!' : finished ? 'Checkout!' : "Time's up",
-      hint: endless ? `LAPS ${this.lap + 1} &nbsp; THE STORE GETS FASTER AND MESSIER EVERY LAP` : finished ? '' : 'REACH THE CHECKOUT FOR TIME + CONDITION BONUSES',
-      endless, total, itemsTotal: this.collectibles.total, newBestScore, newBestDistance, distance: this.scoring.distance,
+      hint: endless ? 'THE AISLE GETS FASTER AND TOUGHER THE FURTHER YOU GO' : finished ? '' : 'REACH THE CHECKOUT FOR TIME + CONDITION BONUSES',
+      endless, total, itemsTotal: this.items.total, newBestScore, newBestDistance, distance: this.scoring.distance,
     });
   }
 
@@ -235,31 +249,20 @@ export class Game {
     } else if (this.goT > 0 && (this.goT -= dt) <= 0) this.ui.countdown(null);
 
     const t = this.cart.body.translation();
-    this.grip = this.arena.gripAt(t.x, t.z);
+    this.grip = this.level.gripAt(t.x, t.z);
+    this.level.advance?.(t.z);
+    this.level.update(dt);
     this.cart.preStep(this.state === 'playing' ? this.input.state : IDLE, dt, this.grip);
     this.physics.step();
     this.cart.postStep();
     if (this.state === 'playing') this.gameplay(dt);
   }
 
-  /** Endless: wrap back to the start, keep speed, make the store harder. */
-  private nextLap(): void {
-    const len = -STORE.finishZ;
-    this.cart.shiftZ(len);
-    this.chase.offsetZ(len);
-    this.lap++;
-    this.collectibles.reset();
-    this.arena.spawnBoxes(ENDLESS.boxesPerLap);
-    this.cart.setSpeedBonus(Math.min(this.lap, ENDLESS.maxSpeedLaps) * ENDLESS.speedPerLap);
-    this.audio.combo();
-    this.popups.add(`LAP ${this.lap + 1}`, new THREE.Vector3(this.cart.body.translation().x, 1.6, 0), true);
-  }
-
   /** Pickups, combo, crashes, timer, finish. Runs once per physics step. */
   private gameplay(dt: number): void {
     const t = this.cart.body.translation();
     const st = this.cart.state;
-    for (const p of this.collectibles.collect(t.x, t.z)) {
+    for (const p of this.items.collect(t.x, t.z)) {
       const before = this.scoring.mult;
       const pts = this.scoring.pickup(p.value);
       const m = this.scoring.mult;
@@ -284,11 +287,12 @@ export class Game {
       this.popups.add(`-${SCORE.tipPenalty}`, new THREE.Vector3(t.x, 1.6, t.z));
     }
     this.wasTipped = this.cart.tipped;
-    this.scoring.update(dt, t.z - this.lap * -STORE.finishZ);
+    this.scoring.update(dt, t.z);
 
     if (this.mode === 'endless') {
-      this.scoring.wear((ENDLESS.wear + ENDLESS.wearPerLap * this.lap) * dt);
-      if (t.z < STORE.finishZ) this.nextLap();
+      const km100 = this.scoring.distance / 100;
+      this.cart.setSpeedBonus(Math.min(km100 * ENDLESS.speedPer100m, ENDLESS.maxSpeedBonus));
+      this.scoring.wear((ENDLESS.wear + ENDLESS.wearPer100m * km100) * dt);
       if (this.scoring.condition <= 0) this.end(false);
       return;
     }
@@ -310,9 +314,9 @@ export class Game {
 
   private render(alpha: number, dt: number): void {
     crazyGames.gameplay(this.state === 'playing');
-    this.collectibles.animate(dt);
+    this.items.animate(dt);
     this.cart.render(alpha, dt);
-    this.arena.sync();
+    this.level.sync();
     const st = this.cart.state;
     if (st.impact > 2) this.chase.shake(st.impact / 14);
     this.chase.update(dt, this.cart.model.root, { speedFrac: Math.min(st.speed / CART.maxSpeed, 1), steer: st.steer });
@@ -326,10 +330,10 @@ export class Game {
     if (this.state === 'countdown' || this.state === 'playing' || this.state === 'paused') this.ui.hud({
       score: this.scoring.score,
       items: this.scoring.collected,
-      total: this.collectibles.total,
+      total: this.items.total,
       center:
         this.mode === 'endless'
-          ? { label: `DISTANCE  LAP ${this.lap + 1}`, value: `${Math.round(this.scoring.distance)}M`, low: false }
+          ? { label: 'DISTANCE', value: `${Math.round(this.scoring.distance)}M`, low: false }
           : { label: 'TIME', value: String(Math.max(0, Math.ceil(this.timeLeft))), low: this.timeLeft <= 10 },
       mult: this.scoring.mult,
       comboLeft: this.scoring.comboLeft,

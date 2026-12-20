@@ -28,11 +28,6 @@ export class ChaseCamera {
     this.snapped = false;
   }
 
-  /** Move with a teleported target so there is no fly-through. */
-  offsetZ(dz: number): void {
-    this.camera.position.z += dz;
-  }
-
   /** amount ~0..1 */
   shake(amount: number): void {
     this.shakeAmp = Math.min(this.shakeAmp + amount, 1);

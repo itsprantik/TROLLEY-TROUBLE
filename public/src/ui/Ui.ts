@@ -215,7 +215,7 @@ export class Ui {
     if (key === this.hudCache) return; // skip DOM writes when nothing visible changed
     this.hudCache = key;
     $('h-score').textContent = fmt(d.score);
-    $('h-items').textContent = `${d.items}/${d.total}`;
+    $('h-items').textContent = d.total ? `${d.items}/${d.total}` : String(d.items);
     $('h-clabel').textContent = d.center.label;
     $('h-time').textContent = d.center.value;
     $('h-timebox').classList.toggle('low', d.center.low);
@@ -242,7 +242,7 @@ export class Ui {
       row('Groceries', b.items) + row('Distance', b.distance) + (r.endless ? '' : row('Time left', b.time) + row('Cart condition', b.condition)) + row('Clean driving', b.clean) + row('Crash penalties', b.penalties, true) +
       `<tr class="tot"><td>Total${r.newBestScore ? '<span class="flag">NEW BEST</span>' : ''}</td><td>${fmt(b.total)}</td></tr>`;
     $('r-stats').innerHTML =
-      `ITEMS ${b.collected}/${r.itemsTotal} &nbsp; BEST COMBO x${b.bestMult} &nbsp; CRASHES ${b.crashes}<br>` +
+      `ITEMS ${b.collected}${r.itemsTotal ? `/${r.itemsTotal}` : ''} &nbsp; BEST COMBO x${b.bestMult} &nbsp; CRASHES ${b.crashes}<br>` +
       `DISTANCE ${fmt(Math.round(r.distance))} M${r.newBestDistance ? '<span class="flag">NEW BEST</span>' : ''}` +
       (r.hint ? `<br>${r.hint}` : '');
     this.show('results');

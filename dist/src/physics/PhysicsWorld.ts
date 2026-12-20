@@ -32,4 +32,13 @@ export class PhysicsWorld {
     );
     return body;
   }
+
+  /** Fixed box tilted about X (pitch > 0 raises the -Z end). Used for ramps. */
+  addTilted(pos: V3, half: V3, pitch: number): RAPIER.RigidBody {
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed().setTranslation(...pos).setRotation({ x: Math.sin(pitch / 2), y: 0, z: 0, w: Math.cos(pitch / 2) }),
+    );
+    this.world.createCollider(RAPIER.ColliderDesc.cuboid(...half).setFriction(0.6), body);
+    return body;
+  }
 }

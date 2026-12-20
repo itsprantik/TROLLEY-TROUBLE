@@ -64,21 +64,14 @@ export class Cart {
     this.controller.speedBonus = v;
   }
 
-  /** Teleport along Z keeping velocity (Endless lap wrap). */
-  shiftZ(dz: number): void {
-    const t = this.body.translation();
-    this.body.setTranslation({ x: t.x, y: t.y, z: t.z + dz }, true);
-    this.capture();
-    this.prevPos.copy(this.curPos);
-  }
-
   get tipped(): boolean {
     return this.controller.tipped;
   }
 
-  reset(): void {
+  /** Back to the spawn point (optionally at another x, for levels placed elsewhere in the world). */
+  reset(x = CART.spawn[0]): void {
     const b = this.body;
-    b.setTranslation({ x: CART.spawn[0], y: CART.spawn[1], z: CART.spawn[2] }, true);
+    b.setTranslation({ x, y: CART.spawn[1], z: CART.spawn[2] }, true);
     b.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
     b.setLinvel({ x: 0, y: 0, z: 0 }, true);
     b.setAngvel({ x: 0, y: 0, z: 0 }, true);

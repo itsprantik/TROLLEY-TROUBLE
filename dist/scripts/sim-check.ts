@@ -6,6 +6,8 @@ import { Collectibles } from '../src/gameplay/Collectibles';
 import { Scoring } from '../src/gameplay/Scoring';
 import * as THREE from 'three';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld';
+import { addRamp, Lift, rampGeom } from '../src/world/Features';
+import { rng, TRACK, TrackGen } from '../src/world/TrackGen';
 
 const idle: InputState = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
@@ -73,5 +75,62 @@ const first = col.collect(0, -4);
 const again = col.collect(0, -4);
 check('items exist and pickup works once', col.total > 50 && first.length > 0 && again.length === 0, { total: col.total, first: first.length });
 check('no item inside the static block', !col.collect(0, -30).length, {});
+
+
+// Multi-floor: drive up a ramp onto a raised slab, and ride a lift (same numbers as the Mall level)
+async function climb(useLift: boolean) {
+  const p = await PhysicsWorld.create();
+  p.addBox([0, -0.5, -40], [20, 0.5, 60]);
+  let lift: Lift | null = null;
+  if (useLift) {
+    p.addBox([-5, 2.5, -36], [9, 2.5, 2]); // slab beside the lift hole (z -34..-38)
+    p.addBox([0, 2.5, -138], [14, 2.5, 100]); // long slab behind it (z -38..-238)
+    lift = new Lift(p, 6.25, -36, 4.5, 4, 0, 5);
+  } else {
+    p.addBox([0, 2.5, -134], [14, 2.5, 100]); // long slab from z -34
+    addRamp(p, -2, 2, rampGeom(-10, -34, 0, 5));
+  }
+  p.step();
+  const cart = new Cart(p, null as never);
+  if (useLift) cart.body.setTranslation({ x: 6.25, y: 0.55, z: -25 }, true);
+  let maxImpact = 0, y = 0, z = 0;
+  for (let i = 0; i < 14 / STEP; i++) {
+    lift?.update(STEP);
+    cart.preStep({ ...idle, throttle: 1 }, STEP, 1);
+    p.step();
+    cart.postStep();
+    maxImpact = Math.max(maxImpact, cart.state.impact);
+    ({ y, z } = cart.body.translation());
+  }
+  return { y, z, maxImpact };
+}
+const ramp = await climb(false);
+check('cart climbs the ramp onto the upper floor', ramp.y > 5.2 && ramp.z < -36, ramp);
+check('ramp does not register as a crash', ramp.maxImpact < 4, ramp);
+const lift = await climb(true);
+check('cart rides the lift to the upper floor', lift.y > 5.2 && lift.z < -38, lift);
+
+
+// Endless track: every shelf wall leaves a free lane, reachable (<= 1 lane) from the previous wall's free lanes
+{
+  const gen = new TrackGen(rng(7));
+  let prev = [0, 1, 2], bad = '', walls = 0;
+  for (let i = 0; i < 400 && !bad; i++) {
+    const specs = gen.next(i);
+    const byD = new Map<number, number[]>();
+    for (const sp of specs) {
+      if (Math.abs('x' in sp ? sp.x : 0) > TRACK.half - 0.5) bad = `seg ${i}: ${sp.t} outside corridor`;
+      if (sp.t === 'block') byD.set(sp.d, [...(byD.get(sp.d) ?? []), sp.lane]);
+    }
+    for (const [, blocked] of [...byD].sort((a, b) => a[0] - b[0])) {
+      const free = [0, 1, 2].filter((l) => !blocked.includes(l));
+      walls++;
+      if (!free.length) bad = `seg ${i}: wall blocks every lane`;
+      else if (!free.some((f) => prev.some((p) => Math.abs(f - p) <= 1))) bad = `seg ${i}: free lane too far from the last one`;
+      prev = free;
+    }
+  }
+  check('endless track always leaves a reachable lane', !bad && walls > 50, { bad, walls });
+}
 
 if (failed) throw new Error('sim-check failed');

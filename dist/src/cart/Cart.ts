@@ -6,6 +6,8 @@ import type { PhysicsWorld } from '../physics/PhysicsWorld';
 import { CartController, type DriveState } from './CartController';
 import { CartModel } from './CartModel';
 
+const EDGE = 0.1;
+
 export class Cart {
   readonly body: RAPIER.RigidBody;
   state: DriveState = { vf: 0, vr: 0, speed: 0, steer: 0, drifting: false, tipRoll: 0, impact: 0 };
@@ -26,7 +28,8 @@ export class Cart {
         .setCanSleep(false),
     );
     w.createCollider(
-      RAPIER.ColliderDesc.cuboid(...CART.half)
+      // Rounded edges (same outer size) roll over ramps and floor seams instead of snagging on them.
+      RAPIER.ColliderDesc.roundCuboid(CART.half[0] - EDGE, CART.half[1] - EDGE, CART.half[2] - EDGE, EDGE)
         .setDensity(2)
         .setFriction(0)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
@@ -61,21 +64,14 @@ export class Cart {
     this.controller.speedBonus = v;
   }
 
-  /** Teleport along Z keeping velocity (Endless lap wrap). */
-  shiftZ(dz: number): void {
-    const t = this.body.translation();
-    this.body.setTranslation({ x: t.x, y: t.y, z: t.z + dz }, true);
-    this.capture();
-    this.prevPos.copy(this.curPos);
-  }
-
   get tipped(): boolean {
     return this.controller.tipped;
   }
 
-  reset(): void {
+  /** Back to the spawn point (optionally at another x, for levels placed elsewhere in the world). */
+  reset(x = CART.spawn[0]): void {
     const b = this.body;
-    b.setTranslation({ x: CART.spawn[0], y: CART.spawn[1], z: CART.spawn[2] }, true);
+    b.setTranslation({ x, y: CART.spawn[1], z: CART.spawn[2] }, true);
     b.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
     b.setLinvel({ x: 0, y: 0, z: 0 }, true);
     b.setAngvel({ x: 0, y: 0, z: 0 }, true);

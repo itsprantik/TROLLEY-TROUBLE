@@ -47,14 +47,12 @@ export const SCORE = {
 /** Checkout Rush run settings. */
 export const RUN = { time: 60, countdown: 3 } as const;
 
-/** Endless Aisle: the store loops; each lap raises the pressure. */
+/** Endless Aisle: an endless track; it gets faster and wears the cart faster the further you go. */
 export const ENDLESS = {
-  wear: 1.0, // condition lost per second on lap 1
-  wearPerLap: 0.4,
+  wear: 1.0, // condition lost per second at the start
+  wearPer100m: 0.06, // extra loss per second for every 100 m travelled
   heal: 0.3, // condition regained per pickup
   healGold: 6,
-  speedPerLap: 1.2, // extra top speed (m/s) per lap
-  maxSpeedLaps: 6,
-  boxesPerLap: 3, // extra loose boxes dropped into the aisles each lap
-  maxExtraBoxes: 30,
+  speedPer100m: 0.8, // extra top speed (m/s) per 100 m
+  maxSpeedBonus: 7,
 } as const;

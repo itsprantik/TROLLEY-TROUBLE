@@ -7,6 +7,7 @@ import { Scoring } from '../src/gameplay/Scoring';
 import * as THREE from 'three';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld';
 import { addRamp, Lift, rampGeom } from '../src/world/Features';
+import { rng, TRACK, TrackGen } from '../src/world/TrackGen';
 
 const idle: InputState = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
@@ -108,5 +109,28 @@ check('cart climbs the ramp onto the upper floor', ramp.y > 5.2 && ramp.z < -36,
 check('ramp does not register as a crash', ramp.maxImpact < 4, ramp);
 const lift = await climb(true);
 check('cart rides the lift to the upper floor', lift.y > 5.2 && lift.z < -38, lift);
+
+
+// Endless track: every shelf wall leaves a free lane, reachable (<= 1 lane) from the previous wall's free lanes
+{
+  const gen = new TrackGen(rng(7));
+  let prev = [0, 1, 2], bad = '', walls = 0;
+  for (let i = 0; i < 400 && !bad; i++) {
+    const specs = gen.next(i);
+    const byD = new Map<number, number[]>();
+    for (const sp of specs) {
+      if (Math.abs('x' in sp ? sp.x : 0) > TRACK.half - 0.5) bad = `seg ${i}: ${sp.t} outside corridor`;
+      if (sp.t === 'block') byD.set(sp.d, [...(byD.get(sp.d) ?? []), sp.lane]);
+    }
+    for (const [, blocked] of [...byD].sort((a, b) => a[0] - b[0])) {
+      const free = [0, 1, 2].filter((l) => !blocked.includes(l));
+      walls++;
+      if (!free.length) bad = `seg ${i}: wall blocks every lane`;
+      else if (!free.some((f) => prev.some((p) => Math.abs(f - p) <= 1))) bad = `seg ${i}: free lane too far from the last one`;
+      prev = free;
+    }
+  }
+  check('endless track always leaves a reachable lane', !bad && walls > 50, { bad, walls });
+}
 
 if (failed) throw new Error('sim-check failed');

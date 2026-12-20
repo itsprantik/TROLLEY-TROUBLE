@@ -40,8 +40,12 @@ interface Item {
   x: number;
   z: number;
   phase: number;
-  t: number; // <0 = alive, otherwise collect animation time
+  t: number; // -1 = alive, >= 0 = collect animation time, -2 = unused pool slot
 }
+
+/** Pool size per kind for streaming mode. */
+const POOL: Record<string, number> = { coin: 70, golden: 6 };
+const POOL_DEFAULT = 8;
 
 function rng(seed: number): () => number {
   return () => {
@@ -52,7 +56,10 @@ function rng(seed: number): () => number {
   };
 }
 
-/** Instanced pickups placed along the route. Candidates that overlap static geometry are dropped. */
+/**
+ * Instanced pickups. Static mode (default): placed along the store route, candidates overlapping static geometry are dropped.
+ * Stream mode: a fixed pool filled by spawn() and freed by release() (Endless track).
+ */
 export class Collectibles {
   private readonly rand = rng(2024);
   private readonly items: Item[] = [];
@@ -64,8 +71,9 @@ export class Collectibles {
   private readonly up = new THREE.Vector3(0, 1, 0);
   private time = 0;
 
-  constructor(scene: THREE.Scene, private readonly physics: PhysicsWorld) {
-    this.layout();
+  constructor(scene: THREE.Scene, private readonly physics: PhysicsWorld, private readonly stream = false) {
+    if (stream) KINDS.forEach((k, kind) => { for (let i = 0; i < (POOL[k.name] ?? POOL_DEFAULT); i++) this.items.push({ kind, slot: 0, x: 0, z: 0, phase: 0, t: -2 }); });
+    else this.layout();
     const counts = KINDS.map((_, k) => this.items.filter((i) => i.kind === k).length);
     KINDS.forEach((k, ki) => {
       const mat = new THREE.MeshStandardMaterial({
@@ -84,8 +92,21 @@ export class Collectibles {
     this.animate(0);
   }
 
+  /** Pickups in the level (0 in stream mode: the track is endless). */
   get total(): number {
-    return this.items.length;
+    return this.stream ? 0 : this.items.length;
+  }
+
+  /** Stream mode: place a pickup of `name`; ignored when the pool for that kind is full. */
+  spawn(name: string, x: number, z: number): void {
+    const kind = KIND[name];
+    const it = this.items.find((i) => i.kind === kind && i.t === -2);
+    if (it) Object.assign(it, { x, z, phase: this.rand() * 6.28, t: -1 });
+  }
+
+  /** Stream mode: free every pickup behind the cart (z greater than zLimit). */
+  release(zLimit: number): void {
+    for (const it of this.items) if (it.t !== -2 && it.z > zLimit) it.t = -2;
   }
 
   /** Check pickups against the cart position. Call every fixed step. */
@@ -93,7 +114,7 @@ export class Collectibles {
     const out: Pickup[] = [];
     const r2 = SCORE.pickupRadius * SCORE.pickupRadius;
     for (const it of this.items) {
-      if (it.t >= 0) continue;
+      if (it.t !== -1) continue;
       const dx = it.x - x, dz = it.z - z;
       if (dx * dx + dz * dz > r2) continue;
       it.t = 0;
@@ -108,11 +129,12 @@ export class Collectibles {
     this.time += dt;
     for (const it of this.items) {
       const k = KINDS[it.kind];
-      let scale = (k.scale ?? 1) * 1.5, lift = Math.sin(this.time * 2.4 + it.phase) * 0.06, spin = this.time * 1.8 + it.phase;
+      let scale = it.t === -2 ? 0 : (k.scale ?? 1) * 1.5, lift = Math.sin(this.time * 2.4 + it.phase) * 0.06, spin = this.time * 1.8 + it.phase;
       if (it.t >= 0) {
         it.t += dt;
         const a = Math.min(it.t / ANIM, 1);
         scale *= a >= 1 ? 0 : 1 + 0.6 * a - a * a * 1.6 * a; // pop up, then vanish
+        if (a >= 1 && this.stream) it.t = -2; // recycle the slot
         lift += a * 0.8;
         spin += a * 12;
       }
@@ -125,7 +147,7 @@ export class Collectibles {
   }
 
   reset(): void {
-    for (const it of this.items) it.t = -1;
+    for (const it of this.items) it.t = this.stream ? -2 : -1;
   }
 
   // ---- placement ---------------------------------------------------------
