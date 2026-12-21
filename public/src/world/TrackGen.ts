@@ -1,14 +1,17 @@
 /** Endless Aisle track: layout constants and the pure obstacle generator (no rendering, so it can be checked headless). */
 export const TRACK = {
   x: 300, // the track lives far from the store in the shared physics world
-  seg: 48, // metres per segment
+  seg: 60, // run length in metres (one floor of the tower)
+  rise: 5, // height gained per run
+  cx: 10.5, // corridor centre offset from the tower axis
+  land: 20, // depth of the U-turn landings
   half: 7.5, // half corridor width
-  wallH: 4,
+  wallH: 4.4,
   lanes: [-4.5, 0, 4.5] as const,
   laneW: 4.5,
-  slots: [8, 24, 40] as const, // pattern positions inside a segment (distance from segment start)
-  ahead: 4, // segments kept in front of the cart
-  behind: 1, // segments kept behind
+  slots: [12, 30, 48] as const, // pattern positions inside a run (distance from run start)
+  ahead: 2, // floors kept above the cart
+  behind: 1, // floors kept below
 };
 
 export type Spec =
@@ -41,7 +44,7 @@ export class TrackGen {
 
   next(index: number): Spec[] {
     const out: Spec[] = [];
-    const diff = Math.min(index / 40, 1);
+    const diff = Math.min(index / 25, 1);
     if (index === 0) return this.runway(out);
     for (const d of TRACK.slots) {
       const r = this.rand();

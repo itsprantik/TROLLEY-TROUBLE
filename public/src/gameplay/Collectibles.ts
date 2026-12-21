@@ -38,6 +38,7 @@ interface Item {
   kind: number;
   slot: number; // index inside the kind's InstancedMesh
   x: number;
+  y: number;
   z: number;
   phase: number;
   t: number; // -1 = alive, >= 0 = collect animation time, -2 = unused pool slot
@@ -72,7 +73,7 @@ export class Collectibles {
   private time = 0;
 
   constructor(scene: THREE.Scene, private readonly physics: PhysicsWorld, private readonly stream = false) {
-    if (stream) KINDS.forEach((k, kind) => { for (let i = 0; i < (POOL[k.name] ?? POOL_DEFAULT); i++) this.items.push({ kind, slot: 0, x: 0, z: 0, phase: 0, t: -2 }); });
+    if (stream) KINDS.forEach((k, kind) => { for (let i = 0; i < (POOL[k.name] ?? POOL_DEFAULT); i++) this.items.push({ kind, slot: 0, x: 0, y: 0, z: 0, phase: 0, t: -2 }); });
     else this.layout();
     const counts = KINDS.map((_, k) => this.items.filter((i) => i.kind === k).length);
     KINDS.forEach((k, ki) => {
@@ -98,28 +99,28 @@ export class Collectibles {
   }
 
   /** Stream mode: place a pickup of `name`; ignored when the pool for that kind is full. */
-  spawn(name: string, x: number, z: number): void {
+  spawn(name: string, x: number, y: number, z: number): void {
     const kind = KIND[name];
     const it = this.items.find((i) => i.kind === kind && i.t === -2);
-    if (it) Object.assign(it, { x, z, phase: this.rand() * 6.28, t: -1 });
+    if (it) Object.assign(it, { x, y, z, phase: this.rand() * 6.28, t: -1 });
   }
 
-  /** Stream mode: free every pickup behind the cart (z greater than zLimit). */
-  release(zLimit: number): void {
-    for (const it of this.items) if (it.t !== -2 && it.z > zLimit) it.t = -2;
+  /** Stream mode: free every pickup below yLimit. */
+  release(yLimit: number): void {
+    for (const it of this.items) if (it.t !== -2 && it.y < yLimit) it.t = -2;
   }
 
   /** Check pickups against the cart position. Call every fixed step. */
-  collect(x: number, z: number): Pickup[] {
+  collect(x: number, z: number, y = 0): Pickup[] {
     const out: Pickup[] = [];
     const r2 = SCORE.pickupRadius * SCORE.pickupRadius;
     for (const it of this.items) {
       if (it.t !== -1) continue;
       const dx = it.x - x, dz = it.z - z;
-      if (dx * dx + dz * dz > r2) continue;
+      if (dx * dx + dz * dz > r2 || (this.stream && Math.abs(it.y - y) > 1.6)) continue;
       it.t = 0;
       const k = KINDS[it.kind];
-      out.push({ kind: k.name, value: k.value, pos: new THREE.Vector3(it.x, HEIGHT, it.z) });
+      out.push({ kind: k.name, value: k.value, pos: new THREE.Vector3(it.x, it.y + HEIGHT, it.z) });
     }
     return out;
   }
@@ -138,7 +139,7 @@ export class Collectibles {
         lift += a * 0.8;
         spin += a * 12;
       }
-      this.p.set(it.x, HEIGHT + lift, it.z);
+      this.p.set(it.x, it.y + HEIGHT + lift, it.z);
       this.q.setFromAxisAngle(this.up, spin);
       this.s.setScalar(Math.max(scale, 0));
       this.meshes[it.kind].setMatrixAt(it.slot, this.m.compose(this.p, this.q, this.s));
@@ -161,7 +162,7 @@ export class Collectibles {
 
   private add(kind: number, x: number, z: number): void {
     if (this.blocked(x, z)) return;
-    this.items.push({ kind, slot: 0, x, z, phase: this.rand() * 6.28, t: -1 });
+    this.items.push({ kind, slot: 0, x, y: 0, z, phase: this.rand() * 6.28, t: -1 });
   }
 
   /** True if a pickup-sized ball overlaps static geometry. */

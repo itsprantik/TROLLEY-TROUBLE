@@ -133,4 +133,26 @@ check('cart rides the lift to the upper floor', lift.y > 5.2 && lift.z < -38, li
   check('endless track always leaves a reachable lane', !bad && walls > 50, { bad, walls });
 }
 
+// Tower run that rises toward +Z (odd floors): cart must climb it
+{
+  const p = await PhysicsWorld.create();
+  const g = rampGeom(-60, 0, 5, 10, 0, 0.5);
+  p.addBox([0, -0.5, -70], [10, 0.5, 15]); // landing under the run start
+  p.addTilted([0, g.y, g.z], [8, 0.5, g.length / 2], g.pitch);
+  p.addBox([0, 9.5, 20], [10, 0.5, 20]); // landing at the top
+  p.addBox([0, 4.5, -85], [10, 0.5, 25]); // start landing at y 5
+  p.step();
+  const cart = new Cart(p, null as never);
+  cart.body.setTranslation({ x: 0, y: 5.55, z: -62 }, true);
+  cart.body.setRotation({ x: 0, y: 1, z: 0, w: 0 }, true); // facing +Z
+  const drive: InputState = { throttle: 1, brake: 0, steer: 0, handbrake: false };
+  let top = 0, zTop = 0;
+  for (let i = 0; i < 12 / STEP; i++) {
+    cart.preStep(drive, STEP, 1); p.step(); cart.postStep();
+    const t = cart.body.translation();
+    if (t.y > top) { top = t.y; zTop = t.z; }
+  }
+  check('cart climbs a run rising toward +Z', top > 9.5 && zTop > 0, { top, zTop });
+}
+
 if (failed) throw new Error('sim-check failed');

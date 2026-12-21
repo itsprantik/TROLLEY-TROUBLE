@@ -143,7 +143,7 @@ export class Game {
   // ---- flow --------------------------------------------------------------
 
   private resetRun(): void {
-    this.cart.reset(this.mode === 'endless' ? TRACK.x : undefined);
+    this.cart.reset(this.mode === 'endless' ? TRACK.x - TRACK.cx : undefined);
     this.cart.setSpeedBonus(0);
     this.chase.snap();
     this.items.reset();
@@ -249,8 +249,8 @@ export class Game {
     } else if (this.goT > 0 && (this.goT -= dt) <= 0) this.ui.countdown(null);
 
     const t = this.cart.body.translation();
-    this.grip = this.level.gripAt(t.x, t.z);
-    this.level.advance?.(t.z);
+    this.grip = this.level.gripAt(t.x, t.z, t.y);
+    this.level.advance?.(t.y);
     this.level.update(dt);
     this.cart.preStep(this.state === 'playing' ? this.input.state : IDLE, dt, this.grip);
     this.physics.step();
@@ -262,7 +262,7 @@ export class Game {
   private gameplay(dt: number): void {
     const t = this.cart.body.translation();
     const st = this.cart.state;
-    for (const p of this.items.collect(t.x, t.z)) {
+    for (const p of this.items.collect(t.x, t.z, t.y)) {
       const before = this.scoring.mult;
       const pts = this.scoring.pickup(p.value);
       const m = this.scoring.mult;
@@ -287,13 +287,13 @@ export class Game {
       this.popups.add(`-${SCORE.tipPenalty}`, new THREE.Vector3(t.x, 1.6, t.z));
     }
     this.wasTipped = this.cart.tipped;
-    this.scoring.update(dt, t.z);
+    this.scoring.update(dt, this.mode === 'endless' ? -t.y * (TRACK.seg / TRACK.rise) : t.z); // tower: path metres from height
 
     if (this.mode === 'endless') {
       const km100 = this.scoring.distance / 100;
       this.cart.setSpeedBonus(Math.min(km100 * ENDLESS.speedPer100m, ENDLESS.maxSpeedBonus));
       this.scoring.wear((ENDLESS.wear + ENDLESS.wearPer100m * km100) * dt);
-      if (this.scoring.condition <= 0) this.end(false);
+      if (this.scoring.condition <= 0 || t.y < this.scoring.distance / (TRACK.seg / TRACK.rise) - 15) this.end(false); // worn out or fell off the tower
       return;
     }
     this.timeLeft -= dt;
@@ -333,7 +333,7 @@ export class Game {
       total: this.items.total,
       center:
         this.mode === 'endless'
-          ? { label: 'DISTANCE', value: `${Math.round(this.scoring.distance)}M`, low: false }
+          ? { label: 'FLOOR', value: String(Math.max(1, Math.floor(this.cart.body.translation().y / TRACK.rise) + 1)), low: false }
           : { label: 'TIME', value: String(Math.max(0, Math.ceil(this.timeLeft))), low: this.timeLeft <= 10 },
       mult: this.scoring.mult,
       comboLeft: this.scoring.comboLeft,

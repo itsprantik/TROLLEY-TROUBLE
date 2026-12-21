@@ -2,13 +2,14 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
 
 /**
- * Box geometry for a slope that rises toward -Z, from (z0, y0) to (z1, y1).
+ * Box geometry for a slope from (z0, y0) to (z1, y1).
  * `lift` raises the top surface along its normal; `thick` is the half thickness (rails use lift 1.3, thick 0.65, ext 0).
  */
 export function rampGeom(z0: number, z1: number, y0: number, y1: number, lift = 0, thick = 1, ext = 1.5) {
-  const pitch = Math.atan2(y1 - y0, z0 - z1);
+  const dir = z0 >= z1 ? 1 : -1; // 1: rises toward -Z, -1: rises toward +Z
+  const pitch = dir * Math.atan2(y1 - y0, Math.abs(z0 - z1));
   // The low end continues `ext` m below the floor so the cart meets the slope, not a knife-edge end face.
-  const zs = z0 + ext, ys = y0 - ext * Math.tan(pitch);
+  const zs = z0 + dir * ext, ys = y0 - ext * Math.tan(Math.abs(pitch));
   const off = lift - thick;
   return {
     pitch,
