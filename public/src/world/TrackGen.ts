@@ -1,9 +1,9 @@
 /** Endless Aisle track: layout constants and the pure obstacle generator (no rendering, so it can be checked headless). */
 export const TRACK = {
   x: 300, // the track lives far from the store in the shared physics world
-  seg: 60, // run length in metres (one floor of the tower)
+  seg: 100, // path metres credited per floor climbed (rise 5 m)
   rise: 5, // height gained per run
-  cx: 10.5, // corridor centre offset from the tower axis
+  cx: 0, // spawn offset from the level axis
   land: 20, // depth of the U-turn landings
   half: 7.5, // half corridor width
   wallH: 4.4,
@@ -11,7 +11,7 @@ export const TRACK = {
   laneW: 4.5,
   slots: [12, 30, 48] as const, // pattern positions inside a run (distance from run start)
   ahead: 2, // floors kept above the cart
-  behind: 1, // floors kept below
+  behind: 2, // floors kept below (so a fall through a shaft lands on a floor that still exists)
 };
 
 export type Spec =

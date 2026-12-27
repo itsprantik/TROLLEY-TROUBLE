@@ -67,6 +67,7 @@ export class Supermarket implements Level {
       this.narrowPassage();
       this.finalSection();
       this.checkout();
+      this.decor();
       WET.forEach((w, i) => this.puddle(w, i));
     }
     this.flush();
@@ -150,6 +151,11 @@ export class Supermarket implements Level {
     for (const z of [-17, -29, -41]) this.cluster(this.rand() < 0.5 ? -6.5 : 6.5, z, 2 + Math.floor(this.rand() * 3));
     this.cluster(0, -26, 3);
     this.cluster(0, -42, 3);
+    // Wall fridges and a centre row make the hall feel stocked
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 8; i++) this.place(`${P}Market_Drinks_Fridge_0${(i % 2) + 1}`, s * 13.1, -9 - i * 4.4, s > 0 ? -Math.PI / 2 : Math.PI / 2);
+    }
+    this.shelfRun(0, -10, 3, 0);
   }
 
   /** Solid partitions leave a 4 m corridor; shelves stagger to make it slalom. */
@@ -180,10 +186,52 @@ export class Supermarket implements Level {
 
   /** Counters with four lanes; the finish line is just past them. */
   private checkout(): void {
-    for (const x of [-7.9, 0, 7.9]) {
+    for (const x of [-7.9, 0, 7.9]) { // gaps between counters are the lanes; more counters seal the finish
       this.place(`${P}Market_Checkout_Large_01`, x, -91, Math.PI / 2);
       this.place(`${P}Market_Checkout_Large_CashRegister_01`, x + 1, -91, Math.PI / 2, { y: 0.95, collide: false });
     }
+  }
+
+  /** Visual only: wall bands, hanging aisle signs, checkout numbers, section banners. */
+  private decor(): void {
+    const { halfW: W, startZ, endZ } = STORE;
+    const cz = (startZ + endZ) / 2, len = startZ - endZ;
+    for (const sg of [-1, 1]) {
+      const band = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.6), new THREE.MeshStandardMaterial({ color: 0x2e9e5b }));
+      band.rotation.y = -sg * Math.PI / 2;
+      band.position.set(sg * (W - 0.02), 1.3, cz);
+      this.scene.add(band);
+    }
+    const trim = new THREE.MeshStandardMaterial({ color: 0x3a4660, roughness: 0.6 });
+    for (const sg of [-1, 1]) {
+      for (const [y, h, d] of [[0.12, 0.24, 0.12], [STORE.wallH - 0.12, 0.24, 0.2]] as const) { // baseboard + cornice
+        const m = new THREE.Mesh(new THREE.BoxGeometry(d, h, len), trim);
+        m.position.set(sg * (W - d / 2), y, cz);
+        this.scene.add(m);
+      }
+    }
+    const names = ['PRODUCE', 'BAKERY', 'DAIRY', 'SNACKS'];
+    [-9.5, -3.5, 3.5, 9.5].forEach((x, i) => this.sign(`AISLE ${i + 1}  ${names[i]}`, x, 2.6, -8.6, 0, 3.2, 0.8, '#1d2b53', '#fff'));
+    [-7.9, 0, 7.9].forEach((x, i) => this.sign(String(i + 1), x, 2.4, -88.5, 0, 1, 0.8, '#ffc400', '#1d2b53'));
+    this.sign('FRESH DRINKS', -13.4, 2.4, -30, Math.PI / 2, 5, 0.9, '#2e9e5b', '#fff');
+    this.sign('SALE  SALE  SALE', 13.4, 2.4, -30, -Math.PI / 2, 5, 0.9, '#d8352a', '#fff');
+    this.sign('CHECKOUT', 0, 2.8, -86, 0, 5, 1, '#1d2b53', '#ffc400');
+  }
+
+  private sign(text: string, x: number, y: number, z: number, yaw: number, w: number, h: number, bg: string, fg: string): void {
+    const cv = document.createElement('canvas');
+    cv.width = 512; cv.height = Math.round(512 * h / w);
+    const c = cv.getContext('2d');
+    if (!c) return;
+    c.fillStyle = bg; c.fillRect(0, 0, cv.width, cv.height);
+    c.fillStyle = fg; c.font = `bold ${Math.round(cv.height * 0.6)}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(text, cv.width / 2, cv.height / 2, cv.width * 0.92);
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t }));
+    m.position.set(x, y, z);
+    m.rotation.y = yaw;
+    this.scene.add(m);
   }
 
   // ---- helpers -----------------------------------------------------------
@@ -191,7 +239,7 @@ export class Supermarket implements Level {
   /** A row of n shelves running along -Z from z0, with end caps. Yaw 0 faces +X (shelf goods), PI faces -X. */
   shelfRun(x: number, z0: number, n: number, yaw: number, y = 0): void {
     const len = this.kit.get(AISLE[0]).size.z;
-    for (let i = 0; i < n; i++) this.place(AISLE[Math.floor(this.rand() * AISLE.length)], x, z0 - len / 2 - i * len, yaw, { y });
+    for (let i = 0; i < n; i++) this.place(AISLE[1], x, z0 - len / 2 - i * len, yaw, { y }); // only preset 02 carries goods
     const cap = ENDCAP[Math.floor(this.rand() * ENDCAP.length)];
     this.place(cap, x, z0 + 0.3, 0, { y });
     this.place(cap, x, z0 - n * len - 0.3, Math.PI, { y });
@@ -305,7 +353,7 @@ export class Supermarket implements Level {
     lift.update(phase); // stagger start
     const group = new THREE.Group();
     const plat = new THREE.Mesh(new THREE.BoxGeometry(w, 0.4, d), this.mat(0xffc400));
-    plat.position.y = -0.2;
+    plat.position.y = -0.18; // 2 cm proud of the floor so the two surfaces do not z-fight
     const h = lift.rise + 0.6;
     const skirt = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.2), this.mat(0x2b3550));
     skirt.position.set(0, -0.4 - h / 2, d / 2 - 0.1);

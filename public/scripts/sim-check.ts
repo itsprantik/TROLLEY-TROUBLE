@@ -155,4 +155,4 @@ check('cart rides the lift to the upper floor', lift.y > 5.2 && lift.z < -38, li
   check('cart climbs a run rising toward +Z', top > 9.5 && zTop > 0, { top, zTop });
 }
 
-if (failed) throw new Error('sim-check failed');
+if (failed) throw new Error('sim-check failed');  

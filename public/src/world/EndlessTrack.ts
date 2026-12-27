@@ -1,21 +1,26 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Collectibles } from '../gameplay/Collectibles';
 import type { PhysicsWorld } from '../physics/PhysicsWorld';
-import { rampGeom } from './Features';
+import { Lift, rampGeom } from './Features';
 import type { Kit } from './Kit';
 import type { Level } from './Level';
 import { makePuddle, shimmer, tiledFloor, type PuddleSpec } from './Surfaces';
-import { rng, TRACK, TrackGen, type Spec } from './TrackGen';
+import { rng, TRACK } from './TrackGen';
 
 const P = 'SM_Prop_';
-const AISLE = [1, 2, 3, 4].map((i) => `${P}Market_Aisle_Preset_0${i}`);
+const SHELF = `${P}Market_Aisle_Preset_02`; // the aisle preset that is stocked with goods (faces +X at yaw 0)
+const FRIDGES = [`${P}Market_Drinks_Fridge_01`, `${P}Market_Deli_Fridge_02`, `${P}Market_Drinks_Fridge_02`]; // face +Z at yaw 0
 const BOX = [1, 2, 3, 4].map((i) => `${P}Cardboard_Box_0${i}`);
-const BOLLARD = `${P}Bollard_01`;
-const TWO_PI = Math.PI * 2;
-const { seg: L, rise: RISE, cx: C, land: T, wallH: WH, x: X } = TRACK;
-const HALF_W = 18; // landing half width (two corridors + atrium)
+const { rise: RISE, wallH: WH, x: X } = TRACK;
+
+const HX = 28; // half width of every floor (x)
+const ZS = 6; // south wall z
+const ZN = -56; // north wall z
+const RAMP = { x0: 20, x1: 28, zFoot: -20, zTop: -48 }; // x relative to X; climbs toward -Z along the east wall
+const HOLE = 2.1; // half size of an elevator shaft opening (platform is 4 x 4)
+
+type Rect = { x0: number; x1: number; z0: number; z1: number };
 
 interface Unit {
   index: number;
@@ -24,22 +29,25 @@ interface Unit {
   loose: { body: RAPIER.RigidBody; mesh: THREE.Object3D; halfY: number }[];
   puddles: PuddleSpec[];
   water: THREE.MeshStandardMaterial[];
+  lifts: { lift: Lift; group: THREE.Group }[];
   own: { dispose(): void }[];
-  baked: Map<THREE.Material, THREE.BufferGeometry[]>;
+  baked: Map<string, THREE.Matrix4[]>;
 }
 
 /**
- * Endless tower: a hairpin spiral of 60 m runs, each rising 5 m, joined by flat U-turn landings.
- * Run k sits exactly 10 m above run k-2, so the floors stack. Floors are streamed by the cart's height.
- * Even runs head -Z in the left corridor, odd runs head +Z in the right one. Lives at x = TRACK.x.
+ * Endless tower of identical-size marts, stacked 5 m apart. Every floor has its own shelf layout.
+ * A narrow ramp runs along the east wall (the foot is at z -20, it climbs north) and an elevator sits in a
+ * west corner (north-west on even floors, south-west on odd floors). Floors stream by the cart's height.
  */
 export class EndlessTrack implements Level {
   private readonly units = new Map<number, Unit>();
-  private readonly runMat = tiledFloor(TRACK.half * 2, L);
-  private readonly landMat = tiledFloor(HALF_W * 2, T);
+  private readonly floorMat = tiledFloor(1, 1); // UVs are world metres so all floor pieces line up
+  private readonly rampLen = Math.hypot(RAMP.zFoot - RAMP.zTop, RISE);
+  private readonly rampMat = tiledFloor(RAMP.x1 - RAMP.x0, this.rampLen);
   private readonly wallMat = new THREE.MeshStandardMaterial({ color: 0xe9eef5, roughness: 0.9 });
   private readonly darkMat = new THREE.MeshStandardMaterial({ color: 0x3b4a6b, roughness: 0.9 });
-  private gen = new TrackGen(rng(1));
+  private readonly hazMat = new THREE.MeshStandardMaterial({ color: 0xffc400, roughness: 0.8 });
+  private seed = 1;
   private nextIndex = 0;
   private cur = -1;
 
@@ -49,6 +57,7 @@ export class EndlessTrack implements Level {
     private readonly kit: Kit,
     private readonly items: Collectibles,
   ) {
+    this.floorMat.map?.repeat.set(0.5, 0.5);
     this.reset();
   }
 
@@ -71,11 +80,14 @@ export class EndlessTrack implements Level {
     this.items.release((cur - TRACK.behind) * RISE - 0.1);
   }
 
-  update(): void {}
+  update(dt: number): void {
+    for (const u of this.units.values()) for (const { lift } of u.lifts) lift.update(dt);
+  }
 
   sync(): void {
     for (const u of this.units.values()) {
       shimmer(u.water);
+      for (const { lift, group } of u.lifts) group.position.set(lift.x, lift.y, lift.z);
       for (const { body, mesh, halfY } of u.loose) {
         const t = body.translation(), q = body.rotation();
         mesh.position.set(t.x, t.y - halfY, t.z);
@@ -87,42 +99,28 @@ export class EndlessTrack implements Level {
   reset(): void {
     for (const u of [...this.units.values()]) this.drop(u);
     this.items.reset();
-    this.gen = new TrackGen(rng((Math.random() * 1e9) | 0));
+    this.seed = (Math.random() * 1e9) | 0;
     this.nextIndex = 0;
     this.cur = -1;
     this.advance(0);
   }
 
-  // ---- geometry helpers --------------------------------------------------
+  // ---- helpers -----------------------------------------------------------
 
-  private static even(k: number): boolean {
-    return k % 2 === 0;
-  }
-
-  /** Corridor centre x of run k. */
-  private cxOf(k: number): number {
-    return X + (EndlessTrack.even(k) ? -C : C);
-  }
-
-  /** World z of distance d along run k. */
-  private zAt(k: number, d: number): number {
-    return EndlessTrack.even(k) ? -d : -L + d;
-  }
-
-  /** Surface height of distance d along run k. */
-  private yAt(k: number, d: number): number {
-    return k * RISE + (RISE * d) / L;
+  /** Elevator corner of floor f (lift goes f -> f+1). */
+  private corner(f: number): { x: number; z: number; open: number } {
+    return f % 2 === 0 ? { x: X - HX + 2.2, z: ZN + 2.2, open: 1 } : { x: X - HX + 2.2, z: ZS - 2.2, open: -1 };
   }
 
   private drop(u: Unit): void {
     for (const b of u.bodies) this.physics.world.removeRigidBody(b);
     for (const l of u.loose) this.physics.world.removeRigidBody(l.body);
+    for (const l of u.lifts) this.physics.world.removeRigidBody(l.lift.body);
     this.scene.remove(u.group);
     for (const o of u.own) o.dispose();
     this.units.delete(u.index);
   }
 
-  /** Own mesh (its geometry is freed when the unit is dropped). */
   private mesh(u: Unit, parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, receive = false): void {
     const m = new THREE.Mesh(geo, mat);
     m.position.set(x, y, z);
@@ -135,129 +133,279 @@ export class EndlessTrack implements Level {
     u.bodies.push(this.physics.addBox([x, y, z], [hx, hy, hz]));
   }
 
-  /** Flat landing slab at height y. `edge` is the z where the runs attach, `dir` is +1 when it extends toward +Z. */
-  private landing(u: Unit, y: number, edge: number, dir: number, atriumWallTo: number): void {
-    const zc = edge + (dir * T) / 2, zFar = edge + dir * (T + 0.5);
-    this.box(u, X, y - 0.5, zc, HALF_W + 0.5, 0.5, T / 2);
-    for (const s of [-1, 1]) this.box(u, X + s * (HALF_W + 0.5), y + 1.7, zc, 0.5, 2.7, T / 2);
-    this.box(u, X, y + 1.7, zFar, HALF_W + 1, 2.7, 0.5);
-    // Closes the open shaft between the two corridors (and, at the start, the empty right corridor).
-    const w0 = -3, w1 = atriumWallTo;
-    this.box(u, X + (w0 + w1) / 2, y + 1.7, edge, (w1 - w0) / 2, 2.7, 0.5);
-
-    const g = new THREE.Group();
-    this.mesh(u, g, new THREE.PlaneGeometry(HALF_W * 2, T).rotateX(-Math.PI / 2), this.landMat, X, y, zc, true);
-    this.mesh(u, g, new THREE.BoxGeometry(HALF_W * 2 + 2, 0.6, T), this.darkMat, X, y - 0.31, zc);
-    for (const s of [-1, 1]) this.mesh(u, g, new THREE.BoxGeometry(1, WH, T), this.wallMat, X + s * (HALF_W + 0.5), y + WH / 2, zc);
-    this.mesh(u, g, new THREE.BoxGeometry(HALF_W * 2 + 2, WH, 1), this.wallMat, X, y + WH / 2, zFar);
-    this.mesh(u, g, new THREE.BoxGeometry(w1 - w0, WH, 1), this.wallMat, X + (w0 + w1) / 2, y + WH / 2, edge);
-    u.group.add(g);
+  /** Flat floor rectangle (collider + underside + top with world-metre UVs). */
+  private slabRect(u: Unit, y: number, r: Rect): void {
+    const w = r.x1 - r.x0, d = r.z1 - r.z0, cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
+    this.box(u, cx, y - 0.5, cz, w / 2, 0.5, d / 2);
+    const top = new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(cx, y, cz);
+    const pos = top.getAttribute('position'), uv = top.getAttribute('uv');
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, pos.getX(i), pos.getZ(i));
+    this.mesh(u, u.group, top, this.floorMat, 0, 0, 0, true);
+    this.mesh(u, u.group, new THREE.BoxGeometry(w, 0.6, d), this.darkMat, cx, y - 0.31, cz);
   }
 
-  /** Coins along the U-turn so the player sees the way round. */
-  private turnCoins(k: number, y: number, edge: number, dir: number): void {
-    const a = this.cxOf(k), b = this.cxOf(k + 1);
-    for (let i = 1; i < 8; i++) {
-      const f = i / 8;
-      this.items.spawn('coin', a + (b - a) * f, y, edge + dir * (3 + 8 * Math.sin(Math.PI * f)));
+  /** The whole floor minus `holes`, cut along the hole edges and merged per row. */
+  private slab(u: Unit, y: number, holes: Rect[]): void {
+    const xs = [...new Set([X - HX, X + HX, ...holes.flatMap((h) => [h.x0, h.x1])])].sort((a, b) => a - b);
+    const zs = [...new Set([ZN, ZS, ...holes.flatMap((h) => [h.z0, h.z1])])].sort((a, b) => a - b);
+    for (let j = 0; j < zs.length - 1; j++) {
+      let start = -1;
+      for (let i = 0; i <= xs.length - 1; i++) {
+        const solid = i < xs.length - 1 && !holes.some((h) => xs[i] >= h.x0 - 1e-6 && xs[i + 1] <= h.x1 + 1e-6 && zs[j] >= h.z0 - 1e-6 && zs[j + 1] <= h.z1 + 1e-6);
+        if (solid && start < 0) start = i;
+        if (!solid && start >= 0) {
+          this.slabRect(u, y, { x0: xs[start], x1: xs[i], z0: zs[j], z1: zs[j + 1] });
+          start = -1;
+        }
+      }
     }
   }
 
-  // ---- unit = run k + the landing at its end ------------------------------
+  /** Wall sign drawn on a canvas. `rotY` turns it to face into the room. */
+  private sign(u: Unit, text: string, bg: string, fg: string, x: number, y: number, z: number, rotY: number, w: number, h: number): void {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = Math.round((512 * h) / w);
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = fg;
+    ctx.font = `bold ${Math.round(c.height * 0.6)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, c.width / 2, c.height / 2 + 2, c.width - 20);
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ map });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    m.position.set(x, y, z);
+    m.rotation.y = rotY;
+    u.group.add(m);
+    u.own.push(m.geometry, mat, map);
+  }
 
-  private build(k: number): void {
-    const u: Unit = { index: k, group: new THREE.Group(), bodies: [], loose: [], puddles: [], water: [], own: [], baked: new Map() };
-    const even = EndlessTrack.even(k), cx = this.cxOf(k);
-    const z0 = even ? 0 : -L, z1 = even ? -L : 0, y0 = k * RISE, y1 = y0 + RISE;
-    const slab = rampGeom(z0, z1, y0, y1, 0, 0.5);
-    u.bodies.push(this.physics.addTilted([cx, slab.y, slab.z], [8, 0.5, slab.length / 2], slab.pitch));
-    const wall = rampGeom(z0, z1, y0, y1, WH, WH / 2, 0);
-    for (const s of [-1, 1]) u.bodies.push(this.physics.addTilted([cx + s * (TRACK.half + 0.5), wall.y, wall.z], [0.5, WH / 2, wall.length / 2], wall.pitch));
+  // ---- one floor ---------------------------------------------------------
 
-    // Visuals live in a frame sitting on the slope's surface midpoint, tilted like the slab.
-    const len = Math.hypot(L, RISE);
-    const frame = new THREE.Group();
-    frame.position.set(cx, (y0 + y1) / 2, (z0 + z1) / 2);
-    frame.rotation.x = slab.pitch;
-    this.mesh(u, frame, new THREE.PlaneGeometry(TRACK.half * 2, len).rotateX(-Math.PI / 2), this.runMat, 0, 0, 0, true);
-    this.mesh(u, frame, new THREE.BoxGeometry(TRACK.half * 2 + 2, 0.6, len), this.darkMat, 0, -0.31, 0);
-    for (const s of [-1, 1]) {
-      this.mesh(u, frame, new THREE.BoxGeometry(1, WH, len), this.wallMat, s * (TRACK.half + 0.5), WH / 2, 0, true);
-      this.mesh(u, frame, new THREE.BoxGeometry(1.05, 0.6, len), this.darkMat, s * (TRACK.half + 0.5), 0.3, 0);
+  private build(f: number): void {
+    const u: Unit = { index: f, group: new THREE.Group(), bodies: [], loose: [], puddles: [], water: [], lifts: [], own: [], baked: new Map() };
+    const y = f * RISE, rand = rng(this.seed + f * 977);
+    const strip: Rect = { x0: X + RAMP.x0, x1: X + RAMP.x1, z0: RAMP.zTop, z1: RAMP.zFoot };
+    const holes = [strip];
+    const prev = f > 0 ? this.corner(f - 1) : null;
+    if (prev) holes.push({ x0: prev.x - HOLE, x1: prev.x + HOLE, z0: prev.z - HOLE, z1: prev.z + HOLE });
+    this.slab(u, y, holes);
+    this.walls(u, y);
+    this.ramp(u, y);
+    this.lift(u, f, y);
+    if (prev) {
+      // Fence on the open side of the shaft that the lift below comes up through.
+      this.box(u, prev.x + 2.4, y + 0.5, prev.z, 0.15, 0.5, 2.1);
+      this.mesh(u, u.group, new THREE.BoxGeometry(0.3, 1, 4.2), this.hazMat, prev.x + 2.4, y + 0.5, prev.z);
     }
-    u.group.add(frame);
 
-    if (k === 0) this.landing(u, 0, 0, 1, 18); // start landing behind the first run
-    this.landing(u, y1, even ? -L : 0, even ? -1 : 1, 3); // U-turn landing at the end
-    this.turnCoins(k, y1, even ? -L : 0, even ? -1 : 1);
-
-    this.shelves(u, k, slab.pitch);
-    for (const sp of this.gen.next(k)) this.place(u, sp, k, slab.pitch);
+    const blocks: Rect[] = [];
+    this.layout(u, f, y, rand, blocks);
+    this.fittings(u, y);
+    this.stock(u, f, y, rand, blocks);
+    this.sign(u, `FLOOR ${f + 1}`, '#1d2b53', '#ffffff', X - 8, y + 3.4, ZN + 0.51, 0, 9, 2);
+    const c = this.corner(f);
+    this.sign(u, 'ELEVATOR ▲', '#ffc400', '#1d2b53', c.x, y + 3.4, c.open > 0 ? ZN + 0.51 : ZS - 0.51, c.open > 0 ? 0 : Math.PI, 4.6, 1.2);
+    this.sign(u, 'RAMP ▲', '#ffc400', '#1d2b53', X + HX - 0.51, y + 3.4, RAMP.zFoot + 5, -Math.PI / 2, 5, 1.2);
+    this.sign(u, 'FRESH DRINKS', '#2e9e5b', '#ffffff', X + 8, y + 3.4, ZN + 0.51, 0, 8, 1.4);
+    this.sign(u, 'SALE  SALE', '#d8352a', '#ffffff', X - HX + 0.51, y + 3.4, -30, Math.PI / 2, 8, 1.4);
+    const bandMat = new THREE.MeshBasicMaterial({ color: 0x2e9e5b });
+    for (const [w, bx, bz, ry] of [[HX * 2, X, ZN + 0.03, 0], [ZS - ZN, X - HX + 0.03, (ZS + ZN) / 2, Math.PI / 2]] as const) {
+      const g = new THREE.PlaneGeometry(w, 0.5);
+      u.own.push(g, bandMat);
+      const b = new THREE.Mesh(g, bandMat);
+      b.position.set(bx, y + 1.3, bz);
+      b.rotation.y = ry;
+      u.group.add(b);
+    }
     this.flush(u);
     this.scene.add(u.group);
-    this.units.set(k, u);
+    this.units.set(f, u);
   }
 
-  /** Shelf rows along both walls, front facing the corridor (kit shelves face +X at yaw 0). */
-  private shelves(u: Unit, k: number, pitch: number): void {
-    const name = AISLE[k % AISLE.length];
-    const half = this.kit.get(name).size.clone().multiplyScalar(0.5);
+  private walls(u: Unit, y: number): void {
+    const w = HX * 2 + 2, d = ZS - ZN + 2;
+    const cz = (ZS + ZN) / 2;
     for (const s of [-1, 1]) {
-      for (let i = 0; i < 6; i++) {
-        const d = 6 + i * 9.6;
-        const x = this.cxOf(k) + s * (TRACK.half - half.x);
-        const z = this.zAt(k, d), y = this.yAt(k, d) - 0.05;
-        u.bodies.push(this.physics.addTilted([x, y + half.y * Math.cos(pitch), z], [half.x, half.y, half.z], pitch));
-        this.bake(u, name, x, y, z, s < 0 ? 0 : Math.PI, pitch);
-      }
+      this.box(u, X + s * (HX + 0.5), y + 1.7, cz, 0.5, 2.7, d / 2);
+      this.mesh(u, u.group, new THREE.BoxGeometry(1, WH, d), this.wallMat, X + s * (HX + 0.5), y + WH / 2, cz);
+    }
+    for (const z of [ZN - 0.5, ZS + 0.5]) {
+      this.box(u, X, y + 1.7, z, w / 2, 2.7, 0.5);
+      this.mesh(u, u.group, new THREE.BoxGeometry(w, WH, 1), this.wallMat, X, y + WH / 2, z);
     }
   }
 
-  private place(u: Unit, sp: Spec, k: number, pitch: number): void {
-    const z = this.zAt(k, sp.d), y = this.yAt(k, sp.d), cx = this.cxOf(k);
-    switch (sp.t) {
-      case 'coin':
-        this.items.spawn(sp.gold ? 'golden' : 'coin', cx + sp.x, y, z);
-        break;
-      case 'puddle': {
-        const w = { x: cx + sp.x, y, z, hw: sp.hw, hd: sp.hd };
-        const { group, water } = makePuddle(w, k);
-        group.rotation.x = pitch;
-        u.group.add(group);
-        u.water.push(water);
-        u.puddles.push(w);
-        u.own.push({
-          dispose: () => group.traverse((o) => {
-            const m = o as THREE.Mesh;
-            if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
-          }),
+  /** Narrow ramp along the east wall up to the next floor's level. */
+  private ramp(u: Unit, y: number): void {
+    const { x0, x1, zFoot, zTop } = RAMP;
+    const cx = X + (x0 + x1) / 2, hw = (x1 - x0) / 2;
+    const slab = rampGeom(zFoot, zTop, y, y + RISE, 0, 0.5);
+    u.bodies.push(this.physics.addTilted([cx, slab.y, slab.z], [hw, 0.5, slab.length / 2], slab.pitch));
+    const rail = rampGeom(zFoot, zTop, y, y + RISE, 1.3, 0.65, 0);
+    u.bodies.push(this.physics.addTilted([X + x0 + 0.15, rail.y, rail.z], [0.15, 0.65, rail.length / 2], rail.pitch));
+
+    const frame = new THREE.Group();
+    frame.position.set(cx, y + RISE / 2, (zFoot + zTop) / 2);
+    frame.rotation.x = slab.pitch;
+    this.mesh(u, frame, new THREE.PlaneGeometry(hw * 2, this.rampLen).rotateX(-Math.PI / 2), this.rampMat, 0, 0, 0, true);
+    this.mesh(u, frame, new THREE.BoxGeometry(hw * 2, 0.6, this.rampLen), this.darkMat, 0, -0.31, 0);
+    this.mesh(u, frame, new THREE.BoxGeometry(0.3, 1.3, this.rampLen), this.hazMat, -hw + 0.15, 0.65, 0); // inside the strip: a rail flush with the slab edge z-fights
+    u.group.add(frame);
+  }
+
+  /** Elevator from this floor to the next, in this floor's corner. */
+  private lift(u: Unit, f: number, y: number): void {
+    const c = this.corner(f);
+    const lift = new Lift(this.physics, c.x, c.z, 4, 4, y, y + RISE);
+    lift.update(rng(this.seed + f)() * 6); // stagger
+    const group = new THREE.Group();
+    const plat = new THREE.Mesh(new THREE.BoxGeometry(4, 0.4, 4), this.hazMat);
+    plat.position.y = -0.18; // 2 cm proud of the floor so the two surfaces do not z-fight
+    const h = lift.rise + 0.6;
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(4, h, 0.2), this.darkMat);
+    skirt.position.set(0, -0.4 - h / 2, 1.9);
+    group.add(plat, skirt);
+    group.position.set(lift.x, lift.y, lift.z); // sync() only runs while Endless is active
+    u.own.push(plat.geometry, skirt.geometry);
+    u.group.add(group);
+    u.lifts.push({ lift, group });
+  }
+
+  /** Shelf rows for this floor; four layouts cycle, with random lengths. Rows stay clear of the ramp, elevators and spawn. */
+  private layout(u: Unit, f: number, y: number, rand: () => number, blocks: Rect[]): void {
+    const len = 2.5;
+    // axis 'z': shelves run north from zStart; axis 'x': shelves run east from xStart.
+    // keep shelves out of both elevator corners (this floor's lift and the shaft coming up)
+    const cs = [this.corner(f), ...(f > 0 ? [this.corner(f - 1)] : [])];
+    const free = (x0: number, x1: number, z0: number, z1: number) => !cs.some((c) => x1 > c.x - 4 && x0 < c.x + 4.5 && z1 > c.z - 4.5 && z0 < c.z + 4.5);
+    const rowZ = (x: number, zStart: number, n: number, yaw: number) => {
+      for (let i = 0; i < n; i++) {
+        const z = zStart - len * (i + 0.5);
+        if (free(X + x - 1.2, X + x + 1.2, z - 1.25, z + 1.25)) this.stat(u, SHELF, X + x, y, z, yaw);
+      }
+      blocks.push({ x0: X + x - 1.2, x1: X + x + 1.2, z0: zStart - len * n - 0.5, z1: zStart + 0.5 });
+    };
+    const rowX = (z: number, xStart: number, n: number, yaw: number) => {
+      for (let i = 0; i < n; i++) {
+        const x = X + xStart + len * (i + 0.5);
+        if (free(x - 1.25, x + 1.25, z - 1.2, z + 1.2)) this.stat(u, SHELF, x, y, z, yaw);
+      }
+      blocks.push({ x0: X + xStart - 0.5, x1: X + xStart + len * n + 0.5, z0: z - 1.2, z1: z + 1.2 });
+    };
+    const n = (a: number, b: number) => a + Math.floor(rand() * (b - a + 1));
+    switch (f % 4) {
+      case 0: // long rows facing each other in pairs
+        [-19, -12, -3, 4, 13].forEach((x, i) => {
+          const yaw = i % 2 === 0 ? 0 : Math.PI;
+          rowZ(x, -9, n(4, 6), yaw);
+          rowZ(x, -31, n(4, 6), yaw);
         });
         break;
-      }
-      case 'bollard':
-        this.stat(u, BOLLARD, cx + sp.x, y, z, 0);
+      case 1: // cross rows
+        [-13, -21, -29, -37, -45].forEach((z, i) => {
+          const yaw = i % 2 === 0 ? -Math.PI / 2 : Math.PI / 2;
+          rowX(z, -22, n(3, 4), yaw);
+          rowX(z, 0, n(4, 5), yaw);
+        });
         break;
-      case 'box':
-        this.dyn(u, BOX[(Math.abs(k * 7 + Math.round(sp.x * 3)) | 0) % BOX.length], cx + sp.x, y, z, (sp.x * 5) % TWO_PI);
+      case 2: // islands: two back-to-back rows
+        for (const x of [-19, -6, 7]) {
+          for (const z of [-10, -28, -42]) {
+            rowZ(x - 0.9, z, n(2, 3), Math.PI);
+            rowZ(x + 0.9, z, n(2, 3), 0);
+          }
+        }
         break;
-      case 'block': {
-        // Shelf turned across the lane with its front toward the oncoming cart; two overlapping copies cover the lane.
-        const name = AISLE[(k + sp.lane) % AISLE.length];
-        const len = this.kit.get(name).size.z;
-        const off = Math.max(0, (TRACK.laneW - len) / 2);
-        const lx = cx + TRACK.lanes[sp.lane];
-        const yaw = EndlessTrack.even(k) ? -Math.PI / 2 : Math.PI / 2;
-        for (const o of off > 0 ? [-off, off] : [0]) this.stat(u, name, lx + o, y, z, yaw);
-        break;
-      }
+      default: // ring with doorways
+        rowX(-14, -20, 3, Math.PI / 2);
+        rowX(-14, -3, 5, Math.PI / 2);
+        rowX(-44, -20, 3, -Math.PI / 2);
+        rowX(-44, -3, 5, -Math.PI / 2);
+        rowZ(-20, -17, 3, 0);
+        rowZ(-20, -34, 3, 0);
+        rowZ(11, -17, 3, Math.PI);
+        rowZ(11, -34, 3, Math.PI);
+        rowX(-29, -12, 3, -Math.PI / 2); // centre island
     }
   }
 
-  /** Static prop: collider plus baked (merged) visuals. */
+  /** Fridges along the north and west walls. */
+  private fittings(u: Unit, y: number): void {
+    const place = (name: string, x: number, z: number, yaw: number) => {
+      const s = this.kit.get(name).size;
+      const turned = Math.abs(Math.sin(yaw)) > 0.5;
+      u.bodies.push(this.physics.addBox([x, y + s.y / 2, z], [s.x / 2, s.y / 2, s.z / 2], false, 0.25, yaw));
+      this.bake(u, name, x, y, z, yaw);
+      return turned ? s.x : s.z;
+    };
+    FRIDGES.forEach((_, i) => {
+      for (let j = 0; j < 2; j++) {
+        const name = FRIDGES[(i + j) % 3];
+        const s = this.kit.get(name).size;
+        place(name, X - 12 + (i * 2 + j) * 5.2, ZN + s.z / 2, 0);
+      }
+    });
+    for (let i = 0; i < 5; i++) {
+      const name = FRIDGES[i % 3];
+      const s = this.kit.get(name).size;
+      place(name, X - HX + s.z / 2, -12 - i * 6.5, Math.PI / 2);
+    }
+  }
+
+  /** Coins, puddles and loose boxes on open floor. */
+  private stock(u: Unit, f: number, y: number, rand: () => number, blocks: Rect[]): void {
+    const c = this.corner(f), p = f > 0 ? this.corner(f - 1) : null;
+    const open = (x: number, z: number, m: number) =>
+      !blocks.some((b) => x > b.x0 - m && x < b.x1 + m && z > b.z0 - m && z < b.z1 + m) &&
+      !(x > X + 16 && z < RAMP.zFoot + 3 && z > RAMP.zTop - 3) &&
+      !(Math.abs(x - c.x) < 5 && Math.abs(z - c.z) < 5) &&
+      !(p && Math.abs(x - p.x) < 5 && Math.abs(z - p.z) < 5) &&
+      !(f === 0 && Math.abs(x - X) < 6 && Math.abs(z) < 6);
+    const spot = (m: number): [number, number] | null => {
+      for (let t = 0; t < 40; t++) {
+        const x = X - 24 + rand() * 40, z = ZN + 5 + rand() * 58;
+        if (open(x, z, m)) return [x, z];
+      }
+      return null;
+    };
+    for (let i = 0; i < 18; i++) {
+      const s = spot(1.2);
+      if (s) this.items.spawn(i === 0 ? 'golden' : 'coin', s[0], y, s[1]);
+    }
+    for (let i = 0; i < 3; i++) {
+      const s = spot(3);
+      if (!s) continue;
+      const w = { x: s[0], y, z: s[1], hw: 2.2, hd: 1.6 };
+      const { group, water } = makePuddle(w, f * 3 + i);
+      u.group.add(group);
+      u.water.push(water);
+      u.puddles.push(w);
+      u.own.push({
+        dispose: () => group.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+        }),
+      });
+    }
+    for (let i = 0; i < 4; i++) {
+      const s = spot(1.5);
+      if (s) this.dyn(u, BOX[i % BOX.length], s[0], y, s[1], rand() * Math.PI);
+    }
+  }
+
+  // ---- props -------------------------------------------------------------
+
+  /** Static prop: collider plus a baked (instanced) visual. */
   private stat(u: Unit, name: string, x: number, y: number, z: number, yaw: number): void {
     const half = this.kit.get(name).size.clone().multiplyScalar(0.5);
-    u.bodies.push(this.physics.addBox([x, y - 0.05 + half.y, z], [half.x, half.y, half.z], false, 0.25, yaw));
-    this.bake(u, name, x, y - 0.05, z, yaw, 0);
+    u.bodies.push(this.physics.addBox([x, y + half.y, z], [half.x, half.y, half.z], false, 0.25, yaw));
+    this.bake(u, name, x, y, z, yaw);
   }
 
   /** Loose cardboard box: its own body and mesh. */
@@ -277,34 +425,28 @@ export class EndlessTrack implements Level {
     u.loose.push({ body, mesh: g, halfY: half.y });
   }
 
-  private readonly m4 = new THREE.Matrix4();
   private readonly q4 = new THREE.Quaternion();
   private readonly one = new THREE.Vector3(1, 1, 1);
 
-  /** Collect a prop's parts, transformed to world space, to be merged per material in flush(). */
-  private bake(u: Unit, name: string, x: number, y: number, z: number, yaw: number, pitch: number): void {
-    this.q4.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'XYZ'));
-    this.m4.compose(new THREE.Vector3(x, y, z), this.q4, this.one);
-    for (const part of this.kit.get(name).parts) {
-      const g = part.geometry.clone().applyMatrix4(this.m4.clone().multiply(part.matrix));
-      const list = u.baked.get(part.material as THREE.Material);
-      if (list) list.push(g);
-      else u.baked.set(part.material as THREE.Material, [g]);
-    }
+  /** Remember a static prop's world matrix; flush() draws them as instances (same as the store). */
+  private bake(u: Unit, name: string, x: number, y: number, z: number, yaw: number): void {
+    this.q4.setFromEuler(new THREE.Euler(0, yaw, 0));
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), this.q4, this.one);
+    const list = u.baked.get(name);
+    if (list) list.push(m);
+    else u.baked.set(name, [m]);
   }
 
-  /** One mesh per material for all static props of the unit (keeps draw calls low). */
+  /** One InstancedMesh per prop part for the floor (keeps draw calls low). */
   private flush(u: Unit): void {
-    for (const [mat, geos] of u.baked) {
-      const merged = mergeGeometries(geos);
-      const out = merged ? [merged] : geos; // shortcut: unmergeable parts stay separate meshes
-      for (const g of out) {
-        const m = new THREE.Mesh(g, mat);
-        m.castShadow = m.receiveShadow = true;
-        u.group.add(m);
-        u.own.push(g);
+    for (const [name, mats] of u.baked) {
+      for (const part of this.kit.get(name).parts) {
+        const im = new THREE.InstancedMesh(part.geometry, part.material, mats.length);
+        mats.forEach((m, i) => im.setMatrixAt(i, m.clone().multiply(part.matrix)));
+        im.receiveShadow = true;
+        u.group.add(im);
+        u.own.push(im);
       }
-      if (merged) for (const g of geos) g.dispose();
     }
     u.baked.clear();
   }

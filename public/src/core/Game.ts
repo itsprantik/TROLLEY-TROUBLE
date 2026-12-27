@@ -24,6 +24,14 @@ const IDLE: InputState = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
 type State = 'menu' | 'countdown' | 'playing' | 'paused' | 'results';
 
+const QUESTS: { name: string; items: number; time: number; stops: [number, number][] }[] = [
+  { name: 'COLLECT', items: 8, time: 60, stops: [] },
+  { name: 'PICK UP CRATE', items: 0, time: 45, stops: [[0, -33]] },
+  { name: 'DELIVER CRATE', items: 0, time: 60, stops: [[0, -33], [0, -66]] },
+  { name: 'STOCK UP', items: 15, time: 70, stops: [] },
+  { name: 'CHECKOUT RUN', items: 0, time: 40, stops: [[0, -66], [0, -92]] },
+];
+
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -45,6 +53,15 @@ export class Game {
   private readonly debug: HTMLDivElement | null;
 
   private mode: Mode = 'rush';
+  private get tower(): boolean { return this.mode === 'endless' || this.mode === 'explore'; }
+  private readonly ring = new THREE.Mesh(
+    new THREE.CylinderGeometry(3, 3, 0.15, 32, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffc400, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+  );
+  private qi = 0; // quest: mission index
+  private qStop = 0; // quest: stops reached in this mission
+  private qBase = 0; // quest: items collected when the mission started
+  private qTime = 0;
   private state: State = 'menu';
   private resumeTo: State = 'playing';
   private timeLeft: number = RUN.time;
@@ -55,15 +72,19 @@ export class Game {
   private hitCd = 0;
   private wasTipped = false;
   private grip = 1;
+  private pr = 1; // render scale; auto-lowered on slow devices
+  private perfFrames = 0;
+  private perfTime = 0;
   private fpsFrames = 0;
   private fpsTime = 0;
 
   private constructor(private readonly physics: PhysicsWorld, cartModel: CartModel, kit: Kit, parent: HTMLElement) {
     const coarse = matchMedia('(pointer: coarse)').matches; // phones / tablets: cheaper rendering
-    this.renderer = new THREE.WebGLRenderer({ antialias: !coarse, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 2 : 1.5));
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.pr = Math.min(window.devicePixelRatio, coarse ? 1.5 : 2);
+    this.renderer.setPixelRatio(this.pr);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     parent.appendChild(this.renderer.domElement);
 
     this.scene.background = new THREE.Color(0xdfe6ee);
@@ -71,7 +92,7 @@ export class Game {
 
     // Shadow frustum follows the cart (small, cheap map).
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(coarse ? 512 : 1024, coarse ? 512 : 1024);
+    this.sun.shadow.mapSize.set(coarse ? 512 : 2048, coarse ? 512 : 2048);
     const sc = this.sun.shadow.camera;
     sc.left = -20; sc.right = 20; sc.top = 20; sc.bottom = -20; sc.near = 1; sc.far = 80;
     this.scene.add(this.sun, this.sun.target);
@@ -124,6 +145,8 @@ export class Game {
       ? document.body.appendChild(Object.assign(document.createElement('div'), { style: 'position:fixed;right:6px;bottom:4px;font:11px monospace;color:#000' }))
       : null;
 
+    this.ring.visible = false;
+    this.scene.add(this.ring);
     this.toMenu();
     this.loop = new Loop(
       (dt) => this.step(dt),
@@ -143,7 +166,7 @@ export class Game {
   // ---- flow --------------------------------------------------------------
 
   private resetRun(): void {
-    this.cart.reset(this.mode === 'endless' ? TRACK.x - TRACK.cx : undefined);
+    this.cart.reset(this.tower ? TRACK.x - TRACK.cx : undefined);
     this.cart.setSpeedBonus(0);
     this.chase.snap();
     this.items.reset();
@@ -165,16 +188,18 @@ export class Game {
 
   /** The level and pickups of the current mode. */
   private get level(): Level {
-    return this.mode === 'endless' ? this.track : this.store;
+    return this.tower ? this.track : this.store;
   }
 
   private get items(): Collectibles {
-    return this.mode === 'endless' ? this.trackItems : this.storeItems;
+    return this.tower ? this.trackItems : this.storeItems;
   }
 
   private startRun(mode: Mode): void {
     this.mode = mode;
     this.resetRun();
+    this.ring.visible = false;
+    if (mode === 'quest') this.questStart(0);
     this.state = 'countdown';
     this.cdT = RUN.countdown;
     this.cdN = 0;
@@ -258,6 +283,41 @@ export class Game {
     if (this.state === 'playing') this.gameplay(dt);
   }
 
+  private questStart(i: number): void {
+    this.qi = i;
+    this.qStop = 0;
+    this.qBase = this.scoring.collected;
+    this.qTime = QUESTS[i].time;
+    this.ringTo();
+  }
+
+  private ringTo(): void {
+    const q = QUESTS[this.qi];
+    const st = q.stops[this.qStop];
+    this.ring.visible = !!st;
+    if (st) this.ring.position.set(st[0], 0.1, st[1]);
+  }
+
+  private quest(dt: number, t: { x: number; z: number }): void {
+    const q = QUESTS[this.qi];
+    this.qTime -= dt;
+    const st = q.stops[this.qStop];
+    if (st && Math.hypot(t.x - st[0], t.z - st[1]) < 3.2) {
+      this.qStop++;
+      this.audio.tip();
+      this.popups.add(this.qStop < q.stops.length ? 'CHECKPOINT' : 'REACHED', new THREE.Vector3(t.x, 1.6, t.z), true);
+      this.ringTo();
+    }
+    if (this.qStop >= q.stops.length && this.scoring.collected - this.qBase >= q.items) {
+      this.popups.add('MISSION COMPLETE', new THREE.Vector3(t.x, 2, t.z), true);
+      if (this.qi + 1 >= QUESTS.length) return this.end(true);
+      this.questStart(this.qi + 1);
+    } else if (this.qTime <= 0) {
+      this.popups.add('TIME UP - RETRY', new THREE.Vector3(t.x, 2, t.z));
+      this.questStart(this.qi);
+    }
+  }
+
   /** Pickups, combo, crashes, timer, finish. Runs once per physics step. */
   private gameplay(dt: number): void {
     const t = this.cart.body.translation();
@@ -287,8 +347,10 @@ export class Game {
       this.popups.add(`-${SCORE.tipPenalty}`, new THREE.Vector3(t.x, 1.6, t.z));
     }
     this.wasTipped = this.cart.tipped;
-    this.scoring.update(dt, this.mode === 'endless' ? -t.y * (TRACK.seg / TRACK.rise) : t.z); // tower: path metres from height
+    this.scoring.update(dt, this.tower ? -t.y * (TRACK.seg / TRACK.rise) : t.z); // tower: path metres from height
 
+    if (this.mode === 'explore') return; // free roam: no timer, wear or end
+    if (this.mode === 'quest') return this.quest(dt, t);
     if (this.mode === 'endless') {
       const km100 = this.scoring.distance / 100;
       this.cart.setSpeedBonus(Math.min(km100 * ENDLESS.speedPer100m, ENDLESS.maxSpeedBonus));
@@ -334,7 +396,11 @@ export class Game {
       center:
         this.mode === 'endless'
           ? { label: 'FLOOR', value: String(Math.max(1, Math.floor(this.cart.body.translation().y / TRACK.rise) + 1)), low: false }
-          : { label: 'TIME', value: String(Math.max(0, Math.ceil(this.timeLeft))), low: this.timeLeft <= 10 },
+          : this.mode === 'quest'
+            ? { label: `${this.qi + 1}/${QUESTS.length} ${QUESTS[this.qi].name}${QUESTS[this.qi].items ? ` ${Math.min(QUESTS[this.qi].items, this.scoring.collected - this.qBase)}/${QUESTS[this.qi].items}` : ''}`, value: String(Math.max(0, Math.ceil(this.qTime))), low: this.qTime <= 10 }
+          : this.mode === 'explore'
+            ? { label: 'FREE EXPLORE · FLOOR', value: String(Math.max(1, Math.floor(this.cart.body.translation().y / TRACK.rise) + 1)), low: false }
+            : { label: 'TIME', value: String(Math.max(0, Math.ceil(this.timeLeft))), low: this.timeLeft <= 10 },
       mult: this.scoring.mult,
       comboLeft: this.scoring.comboLeft,
       speedKmh: st.speed * 3.6,
@@ -343,6 +409,19 @@ export class Game {
     });
     this.renderer.render(this.scene, this.camera);
 
+    if (this.state === 'playing' && dt < 0.5) { // adaptive quality: drop resolution, then shadows, when slow
+      this.perfFrames++;
+      this.perfTime += dt;
+      if (this.perfTime >= 2) {
+        const fps = this.perfFrames / this.perfTime;
+        if (fps < 32) {
+          if (this.pr > 1) { this.pr = Math.max(1, this.pr - 0.25); this.renderer.setPixelRatio(this.pr); this.resize(); }
+          else if (this.sun.castShadow && fps < 24) this.sun.castShadow = false;
+        }
+        this.perfFrames = 0;
+        this.perfTime = 0;
+      }
+    }
     if (this.debug) {
       this.fpsFrames++;
       this.fpsTime += dt;
