@@ -130,11 +130,15 @@ export class Ui {
     document.body.appendChild(this.root);
     if (matchMedia('(pointer: coarse)').matches) {
       document.body.classList.add('touch');
-      // Browsers only allow fullscreen from a tap: go fullscreen + landscape on the first one.
-      document.addEventListener('pointerdown', () => {
-        const d = document.documentElement;
-        if (!document.fullscreenElement) d.requestFullscreen?.({ navigationUI: 'hide' }).then(() => (screen.orientation as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => {});
-      }, { once: true });
+      // Browsers only allow fullscreen from a completed tap (click, not pointerdown): retry on every tap until it sticks.
+      const goFull = () => {
+        if (document.fullscreenElement) return;
+        document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })
+          .then(() => (screen.orientation as { lock?: (o: string) => Promise<void> }).lock?.('landscape'))
+          .catch(() => {});
+      };
+      document.addEventListener('click', goFull);
+      document.addEventListener('touchend', goFull);
     }
 
     const on = (id: string, fn: () => void) =>

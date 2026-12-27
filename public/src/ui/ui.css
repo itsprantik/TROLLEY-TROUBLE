@@ -89,10 +89,24 @@ input[type=range] { accent-color: var(--red); width: 100%; }
   .panel { padding: 16px 18px; } .screen { padding: 0 4vw; }
 }
 
-.touch .chip { zoom: 0.88; }
 #touch button { background: rgba(255, 246, 229, 0.62); backdrop-filter: none; }
 #touch #t-left, #touch #t-right { font-size: 30px; }
 #touch #t-gas, #touch #t-brake { font-size: 17px; font-weight: 700; letter-spacing: 1px; }
 #touch #t-gas { background: rgba(43, 182, 115, 0.8) !important; }
 #touch button.on { background: var(--yellow) !important; }
 .touch .title { font-size: clamp(30px, 8vw, 56px); }
+/* compact phone HUD: no overlaps */
+.touch .chip { padding: 3px 8px; }
+.touch .chip small { font-size: 8px; letter-spacing: 0.5px; }
+.touch .tl { top: 8px; left: calc(max(12px, env(safe-area-inset-left)) + 62px); min-width: 80px; } .touch .tl b { font-size: 22px; }
+.touch .tc { top: 8px; } .touch .tc b { font-size: 26px; }
+.touch .tr { top: 8px; right: max(10px, env(safe-area-inset-right)); width: 92px; min-width: 0; } .touch .tr b { font-size: 22px; }
+.touch .bl { top: 8px; right: calc(max(10px, env(safe-area-inset-right)) + 100px); padding: 3px 8px; } .touch .bl b { font-size: 20px; }
+.touch .bc { top: 70px; right: max(10px, env(safe-area-inset-right)); width: 92px; padding: 3px 8px; }
+.touch .bar { height: 8px; margin-top: 2px; }
+#touch .sm { padding: 5px 10px; font-size: 11px; top: 8px; }
+#t-reset { top: 44px !important; }
+.touch .chip { box-sizing: border-box; border-width: 2px; box-shadow: 2px 2px 0 var(--ink); }
+.touch .bl { right: calc(max(10px, env(safe-area-inset-right)) + 98px); }
+.touch .tr { width: 88px; } .touch .bc { width: 88px; top: 66px; }
+.touch #touch .sm, .touch #t-pause, .touch #t-reset { border-width: 2px; box-shadow: 0 2px 0 var(--ink); }
