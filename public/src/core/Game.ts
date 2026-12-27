@@ -88,6 +88,7 @@ export class Game {
     parent.appendChild(this.renderer.domElement);
 
     this.scene.background = new THREE.Color(0xdfe6ee);
+    this.scene.fog = new THREE.Fog(0xdfe6ee, 45, 125); // soft depth, hides pop-in
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa7b8, 1.1));
 
     // Shadow frustum follows the cart (small, cheap map).

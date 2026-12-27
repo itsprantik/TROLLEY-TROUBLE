@@ -90,3 +90,9 @@ input[type=range] { accent-color: var(--red); width: 100%; }
 }
 
 .touch .chip { zoom: 0.88; }
+#touch button { background: rgba(255, 246, 229, 0.62); backdrop-filter: none; }
+#touch #t-left, #touch #t-right { font-size: 30px; }
+#touch #t-gas, #touch #t-brake { font-size: 17px; font-weight: 700; letter-spacing: 1px; }
+#touch #t-gas { background: rgba(43, 182, 115, 0.8) !important; }
+#touch button.on { background: var(--yellow) !important; }
+.touch .title { font-size: clamp(30px, 8vw, 56px); }

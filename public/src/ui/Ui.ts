@@ -60,7 +60,7 @@ const HTML = `
 
 <section class="screen hidden" data-s="menu">
   <div>
-    <h1 class="title">CART<span>CHAOS</span></h1>
+    <h1 class="title">TROLLEY<span>TROUBLE</span></h1>
     <div class="panel stack">
       <button class="btn" id="b-rush">Checkout Rush</button>
       <button class="btn" id="b-endless">Endless Aisle</button>
