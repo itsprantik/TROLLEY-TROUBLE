@@ -49,6 +49,6 @@ export function tiledFloor(w: number, l: number): THREE.MeshStandardMaterial {
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(w / 2, l / 2);
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   return new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 });
 }

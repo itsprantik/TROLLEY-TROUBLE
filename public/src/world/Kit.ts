@@ -27,7 +27,10 @@ export class Kit {
       const parts: Part[] = [];
       node.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;
-        for (const m of [o.material].flat() as THREE.MeshStandardMaterial[]) m.metalness = Math.min(m.metalness, 0.2);
+        for (const m of [o.material].flat() as THREE.MeshStandardMaterial[]) {
+          m.metalness = Math.min(m.metalness, 0.2);
+          if (m.map) { m.map.minFilter = THREE.LinearMipmapLinearFilter; m.map.anisotropy = 8; m.map.needsUpdate = true; } // sharper at shallow angles
+        }
         parts.push({ geometry: o.geometry, material: o.material, matrix: inv.clone().multiply(o.matrixWorld) });
       });
       kit.props.set(node.name, { parts, size: new THREE.Box3().setFromObject(node).getSize(new THREE.Vector3()) });

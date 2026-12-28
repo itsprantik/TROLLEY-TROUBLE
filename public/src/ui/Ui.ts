@@ -1,4 +1,6 @@
 import './ui.css';
+import { initTilt } from './tilt';
+import { initGlass } from './glass';
 import type { Breakdown } from '../gameplay/Scoring';
 import type { SaveData, Settings } from '../save/SaveSystem';
 
@@ -94,6 +96,10 @@ const HTML = `
     <label class="row">Master <input type="range" id="s-master" min="0" max="100"><output></output></label>
     <label class="row">Music <input type="range" id="s-music" min="0" max="100"><output></output></label>
     <label class="row">Effects <input type="range" id="s-sfx" min="0" max="100"><output></output></label>
+    <label class="row">Graphics <select id="s-quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    <label class="row">Shadows <input type="checkbox" id="s-shadows"></label>
+    <label class="row">Glass FX <input type="checkbox" id="s-glass"></label>
+    <button class="btn alt" id="s-full">Fullscreen</button>
     <button class="btn" data-back>Back</button>
   </div>
 </section>
@@ -128,6 +134,8 @@ export class Ui {
     this.root.id = 'ui';
     this.root.innerHTML = HTML;
     document.body.appendChild(this.root);
+    initTilt();
+    initGlass();
     if (matchMedia('(pointer: coarse)').matches) {
       document.body.classList.add('touch');
       // Browsers only allow fullscreen from a completed tap (click, not pointerdown): retry on every tap until it sticks.
@@ -176,6 +184,16 @@ export class Ui {
         h.onVolume(this.settings);
       });
     }
+
+    const sel = $<HTMLSelectElement>('s-quality');
+    sel.value = settings.quality;
+    sel.addEventListener('change', () => { this.settings = { ...this.settings, quality: sel.value as Settings['quality'] }; h.onVolume(this.settings); });
+    for (const key of ['shadows', 'glass'] as const) {
+      const cb = $<HTMLInputElement>(`s-${key}`);
+      cb.checked = settings[key];
+      cb.addEventListener('change', () => { this.settings = { ...this.settings, [key]: cb.checked }; h.onVolume(this.settings); });
+    }
+    on('s-full', () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.catch(() => {}); });
 
     const touch: [string, string][] = [
       ['t-left', 'KeyA'], ['t-right', 'KeyD'], ['t-gas', 'KeyW'], ['t-brake', 'KeyS'], ['t-drift', 'Space'],

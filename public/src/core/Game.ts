@@ -72,6 +72,7 @@ export class Game {
   private hitCd = 0;
   private wasTipped = false;
   private grip = 1;
+  private coarse = false;
   private pr = 1; // render scale; auto-lowered on slow devices
   private perfFrames = 0;
   private perfTime = 0;
@@ -79,9 +80,9 @@ export class Game {
   private fpsTime = 0;
 
   private constructor(private readonly physics: PhysicsWorld, cartModel: CartModel, kit: Kit, parent: HTMLElement) {
-    const coarse = matchMedia('(pointer: coarse)').matches; // phones / tablets: cheaper rendering
+    const coarse = (this.coarse = matchMedia('(pointer: coarse)').matches); // phones / tablets: cheaper rendering
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.pr = Math.min(window.devicePixelRatio, coarse ? 1.5 : 2);
+    this.pr = Math.min(window.devicePixelRatio, 2);
     this.renderer.setPixelRatio(this.pr);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -96,6 +97,7 @@ export class Game {
     const sc = this.sun.shadow.camera;
     sc.left = -20; sc.right = 20; sc.top = 20; sc.bottom = -20; sc.near = 1; sc.far = 80;
     this.scene.add(this.sun, this.sun.target);
+    queueMicrotask(() => this.applyGraphics());
 
     this.store = new Supermarket(this.scene, physics, kit, location.search.includes('mall') ? 'mall' : 'store');
     this.storeItems = new Collectibles(this.scene, physics);
@@ -116,6 +118,7 @@ export class Game {
         onVolume: (s) => {
           this.save.data.settings = s;
           this.audio.setVolumes(s);
+          this.applyGraphics();
           window.clearTimeout(this.saveTimer);
           this.saveTimer = window.setTimeout(() => this.save.save(), 400); // sliders fire many events
         },
@@ -368,6 +371,23 @@ export class Game {
 
   // ---- rendering ---------------------------------------------------------
 
+  /** Settings -> renderer: resolution cap, shadows, shadow-map size, UI glass. 'auto' also adapts to FPS (see render). */
+  private applyGraphics(): void {
+    const s = this.save.data.settings;
+    const q = s.quality;
+    this.pr = Math.min(window.devicePixelRatio, q === 'low' ? 1 : q === 'medium' ? 1.5 : 2);
+    this.renderer.setPixelRatio(this.pr);
+    this.sun.castShadow = s.shadows && q !== 'low';
+    const ms = q === 'high' || (q === 'auto' && !this.coarse) ? 2048 : q === 'medium' ? 1024 : 512;
+    if (this.sun.shadow.mapSize.x !== ms) {
+      this.sun.shadow.mapSize.set(ms, ms);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    }
+    document.body.classList.toggle('lite-ui', !s.glass || q === 'low');
+    this.resize();
+  }
+
   private resize(): void {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -409,12 +429,13 @@ export class Game {
     });
     this.renderer.render(this.scene, this.camera);
 
-    if (this.state === 'playing' && dt < 0.5) { // adaptive quality: drop resolution, then shadows, when slow
+    if (this.state === 'playing' && dt < 0.5 && this.save.data.settings.quality === 'auto') { // adaptive quality: drop resolution, then shadows, when slow
       this.perfFrames++;
       this.perfTime += dt;
       if (this.perfTime >= 2) {
         const fps = this.perfFrames / this.perfTime;
         if (fps < 32) {
+          document.body.classList.add('lite-ui'); // refraction is per-frame work: drop it first
           if (this.pr > 1) { this.pr = Math.max(1, this.pr - 0.25); this.renderer.setPixelRatio(this.pr); this.resize(); }
           else if (this.sun.castShadow && fps < 24) this.sun.castShadow = false;
         }

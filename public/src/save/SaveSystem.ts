@@ -2,6 +2,9 @@ export interface Settings {
   master: number;
   music: number;
   sfx: number;
+  quality: 'auto' | 'low' | 'medium' | 'high';
+  shadows: boolean;
+  glass: boolean; // refraction / blur on the UI
 }
 
 export interface SaveData {
@@ -22,7 +25,7 @@ const DEFAULT: SaveData = {
   bestEndlessScore: 0,
   bestEndlessDistance: 0,
   totalItems: 0,
-  settings: { master: 0.8, music: 0.5, sfx: 0.8 },
+  settings: { master: 0.8, music: 0.5, sfx: 0.8, quality: 'auto', shadows: true, glass: ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) > 3 },
   unlocked: [],
 };
 

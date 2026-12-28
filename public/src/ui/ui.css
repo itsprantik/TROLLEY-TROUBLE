@@ -110,3 +110,52 @@ input[type=range] { accent-color: var(--red); width: 100%; }
 .touch .bl { right: calc(max(10px, env(safe-area-inset-right)) + 98px); }
 .touch .tr { width: 88px; } .touch .bc { width: 88px; top: 66px; }
 .touch #touch .sm, .touch #t-pause, .touch #t-reset { border-width: 2px; box-shadow: 0 2px 0 var(--ink); }
+
+/* ---- 3D skin: raised, glossy, leans toward cursor / finger (see tilt.ts) ---- */
+.btn, .chip, .panel, #touch button { --tilt: perspective(520px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transform: var(--tilt); transition: transform 0.12s ease-out, box-shadow 0.12s, filter 0.12s; will-change: transform; }
+.tc, .bc { transform: translateX(-50%) var(--tilt); }
+.panel, .chip { border-radius: 14px; border-width: 2px; background-image: linear-gradient(180deg, #fffdf6 0%, var(--paper) 45%, #f1e3c6 100%); box-shadow: 0 5px 0 #0f1a30, 0 10px 18px rgba(10, 20, 40, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.9), inset 0 -3px 0 rgba(29, 42, 68, 0.1); }
+.panel { border-width: 3px; border-radius: 18px; box-shadow: 0 8px 0 #0f1a30, 0 18px 34px rgba(10, 20, 40, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.9); }
+.btn { border-radius: 14px; border-width: 2px; background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0) 52%, rgba(0, 0, 0, 0.16)); box-shadow: 0 6px 0 #0f1a30, 0 10px 16px rgba(10, 20, 40, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.55); text-shadow: 0 1px 0 rgba(0, 0, 0, 0.25); }
+.btn.alt { text-shadow: none; }
+.btn:hover { transform: var(--tilt) translateY(-2px); filter: brightness(1.07); }
+.btn:active { transform: var(--tilt) translateY(5px); box-shadow: 0 1px 0 #0f1a30, 0 3px 6px rgba(10, 20, 40, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.4); filter: brightness(0.97); transition-duration: 0.04s; }
+#touch button { background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0) 50%, rgba(0, 0, 0, 0.14)); box-shadow: 0 6px 0 #0f1a30, 0 10px 16px rgba(10, 20, 40, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.6); }
+#touch button.on { transform: var(--tilt) translateY(5px); box-shadow: 0 1px 0 #0f1a30, 0 3px 6px rgba(10, 20, 40, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.4); }
+.title { text-shadow: 1px 1px 0 var(--ink), 2px 2px 0 var(--ink), 3px 3px 0 var(--ink), 4px 4px 0 var(--ink), 5px 5px 0 var(--ink), 6px 6px 0 var(--ink), 8px 14px 18px rgba(0, 0, 0, 0.45); animation: bob 3.2s ease-in-out infinite; }
+@keyframes bob { 0%, 100% { transform: rotate(-3deg) translateY(0); } 50% { transform: rotate(-3deg) translateY(-5px); } }
+.bar { border-radius: 6px; overflow: hidden; background-image: linear-gradient(180deg, rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0)); }
+.bar i { background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0) 60%, rgba(0, 0, 0, 0.15)); }
+@media (prefers-reduced-motion: reduce) { .title { animation: none; } .btn, #touch button { transition: none; } }
+@media (pointer: coarse) and (max-height: 520px) { .touch .stack { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; } .touch .screen { align-items: safe center; } .touch .title { font-size: 30px; margin-bottom: 6px; } .touch .btn { padding: 9px 12px; font-size: 14px; } .touch .best { margin-top: 8px; } }
+
+/* ---- Liquid glass skin (overrides the 3D skin colours; keeps its depth + tilt) ---- */
+:root { --glass: rgba(255, 255, 255, 0.42); --glass-edge: rgba(255, 255, 255, 0.75); --glass-shine: linear-gradient(135deg, rgba(255, 255, 255, 0.65) 0%, rgba(255, 255, 255, 0.12) 38%, rgba(255, 255, 255, 0) 60%, rgba(255, 255, 255, 0.28) 100%); }
+.panel, .chip, #touch button, .btn.alt { background-color: var(--glass); background-image: var(--glass-shine); border: 1.5px solid var(--glass-edge); box-shadow: 0 8px 24px rgba(10, 20, 40, 0.28), inset 0 1.5px 0 rgba(255, 255, 255, 0.95), inset 0 -2px 6px rgba(255, 255, 255, 0.25), inset 0 0 0 1px rgba(29, 42, 68, 0.08); }
+.btn { border: 1.5px solid var(--glass-edge); background-color: rgba(214, 40, 57, 0.8); background-image: var(--glass-shine); box-shadow: 0 8px 20px rgba(120, 10, 25, 0.35), inset 0 1.5px 0 rgba(255, 255, 255, 0.9), inset 0 -3px 8px rgba(255, 255, 255, 0.18); }
+.btn.alt { color: var(--ink); }
+#touch #t-gas { background-color: rgba(43, 182, 115, 0.6) !important; }
+#touch button.on, #touch #t-gas.on { background-color: rgba(255, 196, 0, 0.7) !important; box-shadow: 0 2px 8px rgba(10, 20, 40, 0.3), inset 0 1.5px 0 rgba(255, 255, 255, 0.9); }
+.btn:active { box-shadow: 0 2px 6px rgba(10, 20, 40, 0.3), inset 0 1.5px 0 rgba(255, 255, 255, 0.7); }
+.bar { background-color: rgba(255, 255, 255, 0.45); border: 1.5px solid rgba(255, 255, 255, 0.8); }
+.touch .chip { border-width: 1.5px; box-shadow: 0 4px 12px rgba(10, 20, 40, 0.25), inset 0 1.5px 0 rgba(255, 255, 255, 0.95); }
+.k { background: rgba(255, 255, 255, 0.6); border: 1.5px solid var(--glass-edge); box-shadow: inset 0 1px 0 #fff; border-radius: 6px; }
+/* Blur is free on static menus; on live HUD it costs fps, so only desktop gets it there. */
+.panel, .btn { -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6); }
+@media (pointer: fine) { .chip, #touch button { -webkit-backdrop-filter: blur(10px) saturate(1.5); backdrop-filter: blur(10px) saturate(1.5); } }
+@media (pointer: coarse) { .panel { background-color: rgba(255, 255, 255, 0.55); } }
+
+/* ---- Refraction (Chromium): the scene behind each pane bends at its rim ---- */
+.refract .panel, .refract .chip, .refract #touch button, .refract .btn { -webkit-backdrop-filter: url(#lg) blur(3px) saturate(1.7) brightness(1.08); backdrop-filter: url(#lg) blur(3px) saturate(1.7) brightness(1.08); }
+.refract .panel, .refract .chip, .refract #touch button { background-color: rgba(255, 255, 255, 0.16); }
+.refract .btn.alt { background-color: rgba(255, 255, 255, 0.2); }
+.refract .btn:not(.alt) { background-color: rgba(214, 40, 57, 0.55); }
+.refract #touch #t-gas { background-color: rgba(43, 182, 115, 0.5) !important; }
+.refract .chip, .refract .panel, .refract .btn.alt, .refract #touch button { text-shadow: 0 0 6px rgba(255, 255, 255, 0.7); }
+.lite-ui .panel, .lite-ui .chip, .lite-ui #touch button, .lite-ui .btn { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+.lite-ui .panel, .lite-ui .chip, .lite-ui #touch button, .lite-ui .btn.alt { background-color: rgba(255, 255, 255, 0.6) !important; }
+.lite-ui .btn:not(.alt) { background-color: rgba(214, 40, 57, 0.85) !important; }
+.refract .panel { -webkit-backdrop-filter: url(#lgp) blur(3px) saturate(1.7) brightness(1.08); backdrop-filter: url(#lgp) blur(3px) saturate(1.7) brightness(1.08); }
+
+select { appearance: none; font: inherit; color: var(--ink); text-transform: uppercase; padding: 6px 28px 6px 10px; border-radius: 10px; border: 1.5px solid var(--glass-edge); background-color: rgba(255, 255, 255, 0.55); background-image: var(--glass-shine); cursor: pointer; pointer-events: auto; }
+input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--red); justify-self: start; pointer-events: auto; }

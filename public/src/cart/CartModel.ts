@@ -1,4 +1,4 @@
-  import * as THREE from 'three';
+import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CART } from '../core/Config';
 import type { DriveState } from './CartController';
@@ -31,6 +31,9 @@ export class CartModel {
 
   static async load(): Promise<CartModel> {
     const gltf = await new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}models/cart.glb`);
+    gltf.scene.traverse((o) => {
+      if (o instanceof THREE.Mesh) for (const m of [o.material].flat() as THREE.MeshStandardMaterial[]) if (m.map) { m.map.minFilter = THREE.LinearMipmapLinearFilter; m.map.anisotropy = 8; }
+    });
     return new CartModel(gltf.scene);
   }
 
